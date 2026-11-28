@@ -52,6 +52,16 @@ export interface FactureFournisseurUnifiee {
 export interface FiltresFacturesFournisseursUnifiees {
   recherche?: string;
   fournisseurNom?: string;
+  // Fiche fournisseur (module Fournisseurs) : filtre PRECIS sur UN
+  // fournisseur donne, a la difference de fournisseurNom ci-dessus (une
+  // recherche texte en sous-chaine, pour la barre de recherche de l'ecran
+  // "Factures fournisseurs" - une sous-chaine serait imprecise ici, ex.
+  // "EDF" matcherait aussi "EDF ENR"). DocumentFournisseur a un vrai
+  // fournisseurId ; ArchiveComptable n'a qu'un nom denormalise
+  // (fournisseurNomExact ci-dessous, obligatoire avec fournisseurId pour
+  // que les archives de ce fournisseur restent incluses).
+  fournisseurId?: string;
+  fournisseurNomExact?: string;
   statut?: StatutFactureUnifiee;
   anneeMois?: string; // "AAAA-MM" - raccourci, equivalent a dateDebut/dateFin du meme mois
   dateDebut?: string; // "AAAA-MM-JJ"
@@ -152,7 +162,10 @@ export async function listerFacturesFournisseursUnifiees(
   // (estDansPeriode ci-dessus) - volumes reels (quelques centaines de
   // factures) largement dans les clous pour un filtrage en memoire, comme
   // le reste de cette fonction (recherche/fournisseurNom) le fait deja.
-  const whereDocument: Prisma.DocumentFournisseurWhereInput = { type: "facture" };
+  const whereDocument: Prisma.DocumentFournisseurWhereInput = {
+    type: "facture",
+    ...(filtres.fournisseurId ? { fournisseurId: filtres.fournisseurId } : {}),
+  };
   const whereArchive: Prisma.ArchiveComptableWhereInput = {
     // { origine: { not: "dext_copie" } } exclurait aussi, par semantique SQL
     // standard (NULL != x est inconnu, jamais vrai), les lignes anterieures
@@ -217,6 +230,18 @@ export async function listerFacturesFournisseursUnifiees(
     }),
   ];
 
+  if (filtres.fournisseurId) {
+    // Les documents sont deja filtres precisement par fournisseurId au
+    // niveau de la requete Prisma ci-dessus (whereDocument) - ne reste
+    // ici qu'a ecarter les archives d'un AUTRE fournisseur (jamais de
+    // fournisseurId sur ArchiveComptable, correspondance exacte par nom
+    // obligatoire : jamais de sous-chaine, qui matcherait "EDF ENR" en
+    // ouvrant la fiche de "EDF").
+    const nomExact = filtres.fournisseurNomExact?.toLowerCase().trim();
+    factures = factures.filter(
+      (f) => f.source === "document_fournisseur" || (nomExact ? f.fournisseurNom?.toLowerCase().trim() === nomExact : false)
+    );
+  }
   if (filtres.fournisseurNom) {
     const recherche = filtres.fournisseurNom.toLowerCase();
     factures = factures.filter((f) => f.fournisseurNom?.toLowerCase().includes(recherche));
