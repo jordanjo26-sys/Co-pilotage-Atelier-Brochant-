@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import PDFDocument from "pdfkit";
 import { PrismaClient } from "@prisma/client";
 import { TypeDocument, choisirAdresseDext } from "./gmailClassify";
-import { transfertAutomatiqueActif, envoyerVersDext } from "./gmailSync";
+import { transfertAutomatiqueActif, envoyerVersDext, resoudreMontantsFacture } from "./gmailSync";
 import { getGmailClient } from "./googleAuth";
 import { gmailEnPause, signalerLimiteGmail, reinitialiserLimiteGmail } from "./gmailRateLimit";
 import { sha256Hex } from "./hash";
@@ -56,6 +56,9 @@ export class DocumentScanneError extends Error {}
 
 export interface ParametresDocumentScanne {
   image: Buffer;
+  // Type MIME reel de la photo (jpeg/png) - necessaire pour la lecture par
+  // vision IA (extraireChampsFactureImage), voir finaliserDocument.
+  mimeType: string;
   type: string;
   fournisseurNom: string;
   numero?: string | null;
@@ -78,7 +81,13 @@ interface ParametresCommuns {
  * tel quel ne doit pas etre reconverti en image puis re-rendu en PDF, ce
  * qui degraderait inutilement la qualite).
  */
-async function finaliserDocument(prisma: PrismaClient, pdf: Buffer, params: ParametresCommuns, libellePrefixe: string) {
+async function finaliserDocument(
+  prisma: PrismaClient,
+  pdf: Buffer,
+  params: ParametresCommuns,
+  libellePrefixe: string,
+  octetsExtraction: { mimeType: string; donnees: Buffer }
+) {
   if (!typeDocumentScanneValide(params.type)) {
     throw new DocumentScanneError(`Type de document invalide, attendu l'un de : ${TYPES_AUTORISES.join(", ")}.`);
   }
@@ -102,17 +111,36 @@ async function finaliserDocument(prisma: PrismaClient, pdf: Buffer, params: Para
   const maintenant = new Date();
   const fichierNom = `${libellePrefixe} ${maintenant.toLocaleDateString("fr-FR")} - ${fournisseurNom}.pdf`;
 
+  // Lecture automatique du HT/TTC (demande explicite de l'utilisateur,
+  // suite a plusieurs factures - scannees ou recues par e-mail/Morgane -
+  // envoyees a Dext sans aucun montant lisible) : meme fonction que le
+  // pipeline Gmail (extraction deterministe puis vision IA puis repli taux
+  // de TVA par defaut), appelee ici sur les octets ORIGINAUX (photo brute,
+  // jamais le PDF deja mis en page : une image relue apres conversion PDF
+  // perdrait en qualite face a une lecture directe). Jamais bloquant :
+  // aucun montant trouve laisse simplement montantHT/montantTTC a null,
+  // voir la barriere d'envoi ci-dessous.
+  let montantHT: number | null = null;
+  let montantTTC: number | null = null;
+  if (params.type === "facture") {
+    const resolu = await resoudreMontantsFacture(prisma, octetsExtraction.mimeType, octetsExtraction.donnees, undefined);
+    montantHT = resolu.montantHT;
+    montantTTC = resolu.montantTTC;
+  }
+
   // Une fois le document rattache a un fournisseur, une facture suit la
   // meme regle que par e-mail (gmailSync.ts, cas standard) : envoi
   // automatique vers Dext si actif (DEXT_AUTO_FORWARD), demande explicite
   // de l'utilisateur apres la mise en place du scanner. Jamais bloquant :
-  // Gmail deconnecte, quota depasse ou toute autre panne laisse
-  // simplement le document "a_valider" plutot que de faire echouer tout
-  // l'enregistrement (le document photographie, lui, ne doit jamais etre
-  // perdu).
+  // Gmail deconnecte, quota depasse, montants manquants (voir ci-dessus) ou
+  // toute autre panne laisse simplement le document "a_valider" plutot que
+  // de faire echouer tout l'enregistrement (le document photographie, lui,
+  // ne doit jamais etre perdu) - une facture incomplete ne doit en
+  // revanche JAMAIS partir chez Dext silencieusement (demande explicite de
+  // l'utilisateur : "pas pour revenir dessus et le faire manuellement").
   let statutDext: string = params.type === "facture" ? "a_valider" : "archive";
   let envoiAutoReussi = false;
-  if (params.type === "facture" && transfertAutomatiqueActif() && !gmailEnPause()) {
+  if (params.type === "facture" && montantHT != null && montantTTC != null && transfertAutomatiqueActif() && !gmailEnPause()) {
     try {
       const connexionGmail = await getGmailClient(prisma);
       if (connexionGmail) {
@@ -144,6 +172,8 @@ async function finaliserDocument(prisma: PrismaClient, pdf: Buffer, params: Para
       numero: params.numero?.trim() || null,
       hashFichier,
       statutDext,
+      montantHT,
+      montantTTC,
       mimeType: "application/pdf",
       dateReceptionMail: maintenant,
       cheminFichier,
@@ -158,7 +188,9 @@ async function finaliserDocument(prisma: PrismaClient, pdf: Buffer, params: Para
         ? `Type "${params.type}" enregistre, archive pour controle.`
         : envoiAutoReussi
           ? "Facture envoyee automatiquement vers Dext."
-          : "Facture enregistree, en attente d'envoi a Dext.",
+          : montantHT == null || montantTTC == null
+            ? "Facture enregistree, montant HT/TTC manquant (a corriger avant envoi a Dext)."
+            : "Facture enregistree, en attente d'envoi a Dext.",
   });
 
   return document;
@@ -166,7 +198,7 @@ async function finaliserDocument(prisma: PrismaClient, pdf: Buffer, params: Para
 
 export async function enregistrerDocumentScanne(prisma: PrismaClient, params: ParametresDocumentScanne) {
   const pdf = await construirePdfDepuisImage(params.image);
-  return finaliserDocument(prisma, pdf, params, "Document papier numerise");
+  return finaliserDocument(prisma, pdf, params, "Document papier numerise", { mimeType: params.mimeType, donnees: params.image });
 }
 
 // jpeg/png seulement : ce sont les deux seuls formats que pdfkit sait
@@ -198,5 +230,5 @@ export async function enregistrerDocumentDepuisPieceJointe(prisma: PrismaClient,
       `Type de fichier non pris en charge ("${params.mimeType}") : envoie une photo (jpeg/png/webp) ou un PDF.`
     );
   }
-  return finaliserDocument(prisma, pdf, params, "Document recu par Morgane");
+  return finaliserDocument(prisma, pdf, params, "Document recu par Morgane", { mimeType: params.mimeType, donnees: params.buffer });
 }

@@ -682,7 +682,12 @@ export async function synchroniserGmail(prisma: PrismaClient, depuis?: Date): Pr
           // continuer a partir seul. Garde-fou explicite plutot qu'une
           // simple consequence indirecte du code, pour qu'il reste valable
           // meme si la logique environnante change un jour.
-          if (type === "facture" && transfertAutomatiqueActif() && classifiePar !== "ia") {
+          // montantHT/montantTTC manquants : meme garde-fou, demande
+          // explicite de l'utilisateur (plusieurs factures reelles parties
+          // chez Dext sans aucun montant lisible) - une facture incomplete
+          // retombe sur l'envoi manuel (branche "a_valider" ci-dessous),
+          // jamais envoyee automatiquement.
+          if (type === "facture" && transfertAutomatiqueActif() && classifiePar !== "ia" && montantHT != null && montantTTC != null) {
             await envoyerVersDext(gmail, { destinataire: adresseDext, nomFichier: piece.nomFichier, mimeType: piece.mimeType, donnees, sujetOrigine: sujet });
             const documentCree = await prisma.documentFournisseur.create({
               data: {
@@ -1061,12 +1066,23 @@ export async function backfillMontantsFacturesSansMontant(prisma: PrismaClient):
     where: { type: "facture", OR: [{ montantHT: null }, { montantTTC: null }] },
   });
 
-  const aTraiter = documents.filter((d) => d.gmailMessageId && d.gmailAttachmentId);
+  // Un document scanne (cheminFichier, voir documentsScannes.ts) se lit
+  // directement sur disque - aucune boite Gmail requise pour lui, a la
+  // difference d'un document recu par e-mail/Morgane (gmailMessageId/
+  // gmailAttachmentId, a redemander a Gmail). Les deux cas sont traites
+  // dans le meme lot par traiterBackfillMontants ci-dessous.
+  const aTraiter = documents.filter((d) => (d.gmailMessageId && d.gmailAttachmentId) || d.cheminFichier);
   resultat.ignorees = documents.length - aTraiter.length;
   if (aTraiter.length === 0) return resultat;
 
-  const connexionGmail = await getGmailClient(prisma);
-  if (!connexionGmail) throw new Error("Aucune boite Gmail connectee. Se connecter via /auth/google d'abord.");
+  const aTraiterGmail = aTraiter.filter((d) => !d.cheminFichier);
+  // Gmail n'est requis que s'il reste au moins un document recu par e-mail
+  // a traiter dans ce lot - jamais pour un lot compose uniquement de
+  // documents scannes (cheminFichier), qui n'en ont pas besoin.
+  const connexionGmail = aTraiterGmail.length > 0 ? await getGmailClient(prisma) : null;
+  if (aTraiterGmail.length > 0 && !connexionGmail) {
+    throw new Error("Aucune boite Gmail connectee. Se connecter via /auth/google d'abord.");
+  }
 
   // Ne bloque plus la reponse HTTP jusqu'a la fin (voir traiterBackfillMontants
   // ci-dessous) : avec resoudreMontantsFacture (filet IA, vision sur PDF
@@ -1077,7 +1093,7 @@ export async function backfillMontantsFacturesSansMontant(prisma: PrismaClient):
   // compte exact (mise a jour/toujours sans montant/erreurs) n'est donc
   // connu qu'a la fin, visible dans le Journal plutot que dans la reponse.
   resultat.traitees = aTraiter.length;
-  traiterBackfillMontants(prisma, connexionGmail.gmail, aTraiter).catch(() => {
+  traiterBackfillMontants(prisma, connexionGmail?.gmail ?? null, aTraiter).catch(() => {
     // traiterBackfillMontants journalise deja chaque erreur individuelle
     // et son propre evenement de fin - rien de plus a faire ici, cette
     // securite n'existe que pour ne jamais laisser une promesse detachee
@@ -1089,7 +1105,7 @@ export async function backfillMontantsFacturesSansMontant(prisma: PrismaClient):
 
 async function traiterBackfillMontants(
   prisma: PrismaClient,
-  gmail: gmail_v1.Gmail,
+  gmail: gmail_v1.Gmail | null,
   aTraiter: Awaited<ReturnType<typeof prisma.documentFournisseur.findMany>>
 ): Promise<void> {
   let miseAJour = 0;
@@ -1100,14 +1116,26 @@ async function traiterBackfillMontants(
     // Meme pause volontaire qu'en synchronisation normale (voir
     // appelAvecRetryQuota/synchroniserGmail) : un lot de plusieurs
     // centaines de documents en rafale a deja provoque un depassement de
-    // quota Gmail soutenu en conditions reelles.
+    // quota Gmail soutenu en conditions reelles. Sans objet pour un document
+    // scanne (lecture disque ci-dessous), mais une pause uniforme reste la
+    // plus simple a lire et ne coute rien a l'echelle de ce traitement.
     await attendre(150);
     try {
-      const attachment = await appelAvecRetryQuota(() =>
-        gmail.users.messages.attachments.get({ userId: "me", messageId: document.gmailMessageId!, id: document.gmailAttachmentId! })
-      );
-      const donnees = Buffer.from(attachment.data.data || "", "base64url");
-      const mimeType = (document.mimeType || "").toLowerCase();
+      // Document scanne (documentsScannes.ts) : lu directement sur disque,
+      // toujours un PDF deja mis en page (jamais l'octet original - voir
+      // finaliserDocument, qui extrait lui-meme l'image source au moment
+      // de l'enregistrement). Sinon, piece jointe Gmail a redemander.
+      const donnees = document.cheminFichier
+        ? await fs.readFile(document.cheminFichier)
+        : Buffer.from(
+            (
+              await appelAvecRetryQuota(() =>
+                gmail!.users.messages.attachments.get({ userId: "me", messageId: document.gmailMessageId!, id: document.gmailAttachmentId! })
+              )
+            ).data.data || "",
+            "base64url"
+          );
+      const mimeType = document.cheminFichier ? "application/pdf" : (document.mimeType || "").toLowerCase();
       // pdftotext n'a de sens que sur un vrai PDF (ou un PDF enveloppe dans
       // un ZIP) - l'appeler sur une image (scan/photo) echouait
       // silencieusement en erreur auparavant, cette facture ne recevant

@@ -39,18 +39,18 @@ test("enregistrerDocumentScanne", async (t) => {
 
   await t.test("type invalide -> rejette sans rien enregistrer", async () => {
     await assert.rejects(
-      enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "ambigu", fournisseurNom: "Cedeo" }),
+      enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "ambigu", fournisseurNom: "Cedeo" }),
       DocumentScanneError
     );
     await assert.rejects(
-      enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "n_importe_quoi", fournisseurNom: "Cedeo" }),
+      enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "n_importe_quoi", fournisseurNom: "Cedeo" }),
       DocumentScanneError
     );
   });
 
   await t.test("nom de fournisseur vide -> rejette", async () => {
     await assert.rejects(
-      enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "facture", fournisseurNom: "   " }),
+      enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "facture", fournisseurNom: "   " }),
       DocumentScanneError
     );
   });
@@ -61,7 +61,7 @@ test("enregistrerDocumentScanne", async (t) => {
     // donc jamais se declencher ici et retombe sur "a_valider" - c'est le
     // comportement attendu quand Gmail est deconnecte ou en quota depasse,
     // pas une absence de fonctionnalite. Voir documentsScannes.ts.
-    const doc = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "facture", fournisseurNom: "Cedeo Scan" });
+    const doc = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "facture", fournisseurNom: "Cedeo Scan" });
 
     assert.equal(doc.type, "facture");
     assert.equal(doc.statutDext, "a_valider");
@@ -79,28 +79,28 @@ test("enregistrerDocumentScanne", async (t) => {
 
   await t.test("avoir/releve/devis/bon_enlevement -> archive, jamais envoye a Dext", async () => {
     for (const type of ["avoir", "releve", "devis", "bon_enlevement"]) {
-      const doc = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, type, fournisseurNom: "Cedeo Scan" });
+      const doc = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type, fournisseurNom: "Cedeo Scan" });
       assert.equal(doc.statutDext, "archive");
     }
   });
 
   await t.test("meme nom de fournisseur -> meme fiche reutilisee (pas de doublon)", async () => {
     const avant = await prisma.fournisseur.count({ where: { nom: "Cedeo Scan" } });
-    await enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "facture", fournisseurNom: "Cedeo Scan" });
+    await enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "facture", fournisseurNom: "Cedeo Scan" });
     const apres = await prisma.fournisseur.count({ where: { nom: "Cedeo Scan" } });
     assert.equal(apres, avant);
   });
 
   await t.test("numero optionnel : conserve si fourni, absent sinon", async () => {
     const avecNumero = await enregistrerDocumentScanne(prisma, {
-      image: PNG_1X1,
+      image: PNG_1X1, mimeType: "image/png",
       type: "facture",
       fournisseurNom: "Cedeo Scan",
       numero: "F-2026-042",
     });
     assert.equal(avecNumero.numero, "F-2026-042");
 
-    const sansNumero = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, type: "facture", fournisseurNom: "Cedeo Scan" });
+    const sansNumero = await enregistrerDocumentScanne(prisma, { image: PNG_1X1, mimeType: "image/png", type: "facture", fournisseurNom: "Cedeo Scan" });
     assert.equal(sansNumero.numero, null);
   });
 
