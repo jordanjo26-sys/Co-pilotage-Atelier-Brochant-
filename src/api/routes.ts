@@ -1105,6 +1105,8 @@ export function buildRouter(prisma: PrismaClient): Router {
     const resultat = await listerFacturesFournisseursUnifiees(prisma, {
       recherche: typeof req.query.recherche === "string" ? req.query.recherche : undefined,
       fournisseurNom: typeof req.query.fournisseurNom === "string" ? req.query.fournisseurNom : undefined,
+      fournisseurId: typeof req.query.fournisseurId === "string" ? req.query.fournisseurId : undefined,
+      fournisseurNomExact: typeof req.query.fournisseurNomExact === "string" ? req.query.fournisseurNomExact : undefined,
       anneeMois: typeof req.query.anneeMois === "string" ? req.query.anneeMois : undefined,
       dateDebut: typeof req.query.dateDebut === "string" ? req.query.dateDebut : undefined,
       dateFin: typeof req.query.dateFin === "string" ? req.query.dateFin : undefined,

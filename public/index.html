@@ -230,26 +230,6 @@
         </div>
       </section>
 
-      <div class="cab-overlay" id="ff-detail-overlay" hidden></div>
-      <aside class="cab-detail-panneau" id="ff-detail-panneau" hidden aria-label="Détail de la facture">
-        <div class="cab-detail-entete">
-          <h3 id="ff-detail-titre">—</h3>
-          <span class="cab-statut-point" id="ff-detail-statut"></span>
-          <button type="button" class="cab-detail-fermer" id="ff-detail-fermer" aria-label="Fermer le détail">✕</button>
-        </div>
-        <div class="cab-detail-onglets">
-          <button type="button" class="cab-detail-onglet actif" data-detail-onglet="details">Détails</button>
-          <button type="button" class="cab-detail-onglet" data-detail-onglet="document">Document</button>
-          <button type="button" class="cab-detail-onglet" data-detail-onglet="historique">Historique</button>
-        </div>
-        <div class="cab-detail-corps">
-          <div data-detail-panneau="details" id="ff-detail-details"></div>
-          <div data-detail-panneau="document" id="ff-detail-document" hidden></div>
-          <div data-detail-panneau="historique" id="ff-detail-historique" hidden></div>
-        </div>
-        <div class="cab-detail-pied" id="ff-detail-actions"></div>
-      </aside>
-
       <section class="carte accent-teal">
         <h2>Factures fournisseurs reçues</h2>
         <p class="aide">Factures reconnues par e-mail mais pas encore transmises à Dext — transfert automatique en pause ou envoi manuel groupé en fin de mois.</p>
@@ -409,18 +389,48 @@
       <section class="carte accent-ambre">
         <h2>Anomalies à valider</h2>
         <p class="aide">Documents ambigus reçus par e-mail, en attente de classification manuelle.</p>
-        <div id="barre-actions-anomalies" class="barre-actions-masse" hidden>
-          <label><input type="checkbox" id="case-tout-selectionner" /> Tout sélectionner</label>
-          <span class="compte" id="compte-selection"></span>
-          <button type="button" class="ghost" id="btn-ignorer-selection" style="margin-left:auto">Ignorer la sélection</button>
-        </div>
-        <div id="liste-anomalies"></div>
+        <!-- Compteur compact et cliquable (point 5 de la mission ergonomie) :
+             replie par defaut, mais deplie la liste COMPLETE sans jamais en
+             masquer une partie - jamais de pagination/troncature ici. -->
+        <details id="anomalies-details">
+          <summary><span id="anomalies-compte">0 anomalie(s) à valider</span></summary>
+          <div id="barre-actions-anomalies" class="barre-actions-masse" hidden>
+            <label><input type="checkbox" id="case-tout-selectionner" /> Tout sélectionner</label>
+            <span class="compte" id="compte-selection"></span>
+            <button type="button" class="ghost" id="btn-ignorer-selection" style="margin-left:auto">Ignorer la sélection</button>
+          </div>
+          <div id="liste-anomalies"></div>
+        </details>
       </section>
 
       <section class="carte accent-teal">
         <h2>Fournisseurs</h2>
         <p class="aide">Fiches créées automatiquement à partir des documents reçus par e-mail — un fournisseur par expéditeur.</p>
-        <div id="liste-fournisseurs"></div>
+
+        <div class="cab-toolbar">
+          <label class="cab-toolbar-recherche">
+            <input type="search" id="frn-recherche" placeholder="Rechercher un fournisseur..." />
+          </label>
+        </div>
+        <div class="cab-segments" id="frn-segments" role="tablist" aria-label="Filtrer les fournisseurs">
+          <button type="button" class="cab-segment actif" data-filtre="" role="tab" aria-selected="true">Tous</button>
+          <button type="button" class="cab-segment" data-filtre="a_traiter" role="tab" aria-selected="false">À traiter</button>
+        </div>
+
+        <div class="table-scroll cab-desktop-seul">
+          <table id="frn-table">
+            <thead>
+              <tr><th>Fournisseur</th><th>Factures</th><th>À traiter</th><th>Dernier document</th></tr>
+            </thead>
+            <tbody id="frn-tbody"></tbody>
+          </table>
+        </div>
+        <div id="frn-cartes" class="cab-cartes-liste"></div>
+        <div id="frn-etat-vide" class="cab-etat" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="7" width="14" height="10" rx="1"/><path d="M15 10h4l3 3v4h-7z"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/></svg>
+          <span class="cab-etat-titre">Aucun fournisseur</span>
+          <span class="cab-etat-texte">Aucun fournisseur ne correspond à la recherche.</span>
+        </div>
       </section>
 
       <section class="carte accent-violet">
@@ -441,6 +451,24 @@
         <div id="depenses-fournisseurs-resume"></div>
         <div id="depenses-fournisseurs-detail"></div>
       </section>
+
+      <div class="cab-overlay" id="frn-detail-overlay" hidden></div>
+      <aside class="cab-detail-panneau" id="frn-detail-panneau" hidden aria-label="Fiche fournisseur">
+        <div class="cab-detail-entete">
+          <h3 id="frn-detail-titre">—</h3>
+          <span class="cab-statut-point" id="frn-detail-statut"></span>
+          <button type="button" class="cab-detail-fermer" id="frn-detail-fermer" aria-label="Fermer la fiche">✕</button>
+        </div>
+        <div class="cab-detail-onglets">
+          <button type="button" class="cab-detail-onglet actif" data-detail-onglet="factures">Factures et documents</button>
+          <button type="button" class="cab-detail-onglet" data-detail-onglet="informations">Informations</button>
+        </div>
+        <div class="cab-detail-corps">
+          <div data-detail-panneau="factures" id="frn-detail-factures"></div>
+          <div data-detail-panneau="informations" id="frn-detail-informations" hidden></div>
+        </div>
+        <div class="cab-detail-pied" id="frn-detail-actions"></div>
+      </aside>
     </div>
 
     <!-- ===== Trésorerie ===== -->
@@ -1111,6 +1139,36 @@
       <div id="resultat-import-archive-comptable"></div>
     </div>
   </div>
+
+  <!-- Panneau de detail des factures "Factures fournisseurs" (ecran unifie) -
+       deplace hors de la sous-arborescence de son propre onglet (ou il
+       vivait a l'origine) vers ce niveau superieur, comme les panneaux
+       suivants : un panneau niche dans un onglet cache (hidden) est
+       lui-meme rendu invisible par cet ancestor, meme "ouvert" - bug reel
+       trouve en ouvrant une facture depuis la fiche fournisseur (onglet
+       "Fournisseurs", differents de l'onglet "Factures" ou ce panneau
+       vivait). Reste sans danger d'etre "coince" par-dessus un autre
+       onglet grace a la fermeture automatique generalisee dans
+       basculerOnglet (app.js). -->
+  <div class="cab-overlay" id="ff-detail-overlay" hidden></div>
+  <aside class="cab-detail-panneau" id="ff-detail-panneau" hidden aria-label="Détail de la facture">
+    <div class="cab-detail-entete">
+      <h3 id="ff-detail-titre">—</h3>
+      <span class="cab-statut-point" id="ff-detail-statut"></span>
+      <button type="button" class="cab-detail-fermer" id="ff-detail-fermer" aria-label="Fermer le détail">✕</button>
+    </div>
+    <div class="cab-detail-onglets">
+      <button type="button" class="cab-detail-onglet actif" data-detail-onglet="details">Détails</button>
+      <button type="button" class="cab-detail-onglet" data-detail-onglet="document">Document</button>
+      <button type="button" class="cab-detail-onglet" data-detail-onglet="historique">Historique</button>
+    </div>
+    <div class="cab-detail-corps">
+      <div data-detail-panneau="details" id="ff-detail-details"></div>
+      <div data-detail-panneau="document" id="ff-detail-document" hidden></div>
+      <div data-detail-panneau="historique" id="ff-detail-historique" hidden></div>
+    </div>
+    <div class="cab-detail-pied" id="ff-detail-actions"></div>
+  </aside>
 
   <!-- Panneau de detail des factures Comptabilite (meme mecanique generique que #ff-detail-panneau, voir creerPanneauDetail dans app.js) - jamais fusionne avec les donnees de Factures fournisseurs, seule la presentation est partagee. -->
   <div class="cab-overlay" id="archv2-detail-overlay" hidden></div>
