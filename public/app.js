@@ -3838,6 +3838,19 @@ function ffRenduDetail(detail) {
     document.getElementById("ff-detail-btn-corriger").addEventListener("click", () => {
       if (typeof ouvrirCorrectionArchive === "function") ouvrirCorrectionArchive(detail.sourceId);
     });
+  } else if (detail.statut === "a_corriger" && detail.source === "document_fournisseur") {
+    // Montant HT/TTC manquant sur une facture reçue par e-mail/Morgane ou
+    // scannée (jamais d'archive_comptable, cas ci-dessus) : reprend tel quel
+    // le PATCH .../montant déjà existant (saisirMontantFacture). Après
+    // correction, le panneau se recharge et le statut recalculé côté serveur
+    // affiche alors automatiquement, selon le cas, le bouton "Envoyer à
+    // Dext" (document pas encore envoyé) ou plus aucune action de renvoi
+    // (déjà envoyé - voir dejaEnvoyeeDext, aucun accès direct à Dext pour
+    // corriger là-bas).
+    actions.innerHTML = `<button type="button" id="ff-detail-btn-corriger">✏ Renseigner le(s) montant(s)</button><button type="button" class="ghost" onclick="ffBasculerOngletDetail('document')">Voir le document</button>`;
+    document.getElementById("ff-detail-btn-corriger").addEventListener("click", (ev) =>
+      ffSaisirMontant(detail.sourceId, ev.currentTarget, detail.montantHT, detail.montantTTC)
+    );
   } else {
     actions.innerHTML = `<button type="button" class="ghost" onclick="ffBasculerOngletDetail('document')">Voir le document</button>`;
   }
@@ -3853,9 +3866,10 @@ function ffRenduDetail(detail) {
   if (detail.source === "document_fournisseur") {
     // insertAdjacentHTML (jamais actions.innerHTML += "...") : "+=" relit et
     // reconstruit TOUS les noeuds de actions, y compris les boutons ajoutes
-    // juste au-dessus, ce qui detacherait silencieusement leur
-    // addEventListener (meme classe de bug corrigee ailleurs, voir
-    // archv2RenduDetail).
+    // juste au-dessus (#ff-detail-btn-valider / #ff-detail-btn-corriger),
+    // ce qui detache silencieusement leur addEventListener - bug reel
+    // trouve en testant ce correctif (le bouton "Envoyer à Dext" ne
+    // repondait plus du tout une fois "Supprimer" ajoute a cote).
     actions.insertAdjacentHTML(
       "beforeend",
       `<button type="button" class="ghost" onclick="ffSupprimerDocument('${detail.sourceId}', ${detail.statut === "validee"}, this)">Supprimer</button>`
@@ -3910,6 +3924,56 @@ function ffChargerDocumentDetail() {
     afficherPdfDansConteneur(conteneur, url, ffDetailCourant.fichierNom);
   } else {
     conteneur.innerHTML = `<img src="${echapper(url)}" alt="Document" style="max-width:100%;border-radius:10px;border:1px solid var(--line);" />`;
+  }
+}
+
+// Meme saisie (prompts + validation) que saisirMontantFacture ci-dessus,
+// mais pour le panneau de detail "Factures fournisseurs" : au succes, on
+// recharge le panneau (statut recalcule cote serveur) et la liste, plutot
+// que de corriger des noeuds DOM specifiques a l'autre ecran.
+async function ffSaisirMontant(documentId, bouton, montantHTActuel, montantTTCActuel) {
+  const saisieHT = prompt(
+    "Montant HT de cette facture (en euros, laissez vide pour ne pas le renseigner) :",
+    montantHTActuel != null ? String(montantHTActuel).replace(".", ",") : ""
+  );
+  if (saisieHT === null) return;
+  const saisieTTC = prompt(
+    "Montant TTC de cette facture (en euros, laissez vide pour ne pas le renseigner) :",
+    montantTTCActuel != null ? String(montantTTCActuel).replace(".", ",") : ""
+  );
+  if (saisieTTC === null) return;
+
+  const montantHT = saisieHT.trim() === "" ? null : Number(saisieHT.replace(",", "."));
+  const montantTTC = saisieTTC.trim() === "" ? null : Number(saisieTTC.replace(",", "."));
+  if (montantHT == null && montantTTC == null) {
+    alert("Indiquez au moins un des deux montants.");
+    return;
+  }
+  if ((montantHT != null && (!Number.isFinite(montantHT) || montantHT <= 0)) || (montantTTC != null && (!Number.isFinite(montantTTC) || montantTTC <= 0))) {
+    alert("Montant invalide : indiquez un nombre positif (ex. 123,45).");
+    return;
+  }
+  if (bouton) {
+    bouton.disabled = true;
+    bouton.textContent = "Enregistrement…";
+  }
+  try {
+    const res = await fetch(`/api/documents-fournisseurs/${documentId}/montant`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ montantHT, montantTTC }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.erreur || "Enregistrement impossible.");
+    }
+    await Promise.all([ffPanneau.ouvrir(`document:${documentId}`), chargerFacturesFournisseursUnifiees()]);
+  } catch (err) {
+    if (bouton) {
+      bouton.disabled = false;
+      bouton.textContent = "✏ Renseigner le(s) montant(s)";
+    }
+    alert(err.message);
   }
 }
 

@@ -342,5 +342,26 @@ test("backfillMontantsFacturesSansMontant : rien a traiter -> ne tente jamais de
     assert.deepEqual(resultat.erreurs, []);
   });
 
+  // Document scanne (cheminFichier, documentsScannes.ts) sans montant : doit
+  // etre pris en compte (jamais ignore, comme avant son ajout au filtre) et
+  // ne necessite AUCUNE boite Gmail connectee - contrairement a un document
+  // recu par e-mail, resoudre son montant ne depend que du disque.
+  await t.test("facture scannee sans montant (cheminFichier, pas de reference Gmail) -> traitee sans jamais exiger Gmail", async () => {
+    await prisma.documentFournisseur.create({
+      data: { type: "facture", fichierNom: "scan-sans-montant.pdf", cheminFichier: "/tmp/inexistant-backfill-scan.pdf" },
+    });
+    const resultat = await backfillMontantsFacturesSansMontant(prisma);
+    assert.equal(resultat.traitees, 1, "un document scanne doit etre traite, jamais ignore pour defaut de reference Gmail");
+    // "ancien.pdf" (sous-test precedent, toujours sans montant ni reference
+    // Gmail ni cheminFichier) reste lui, a juste titre, ignore.
+    assert.equal(resultat.ignorees, 1);
+    // Le traitement reel se poursuit en tache de fond (voir le commentaire
+    // sur traiterBackfillMontants) : on laisse un court delai pour qu'elle
+    // se termine (fichier introuvable -> erreur attrapee par document) avant
+    // la deconnexion Prisma en fin de test, plutot que de la laisser courir
+    // sur une connexion fermee.
+    await new Promise((r) => setTimeout(r, 500));
+  });
+
   await prisma.$disconnect();
 });

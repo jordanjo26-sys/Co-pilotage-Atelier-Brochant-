@@ -1206,6 +1206,7 @@ export function buildRouter(prisma: PrismaClient): Router {
     try {
       const document = await enregistrerDocumentScanne(prisma, {
         image: req.file.buffer,
+        mimeType: req.file.mimetype || "image/jpeg",
         type: typeof req.body?.type === "string" ? req.body.type : "",
         fournisseurNom: typeof req.body?.fournisseurNom === "string" ? req.body.fournisseurNom : "",
         numero: typeof req.body?.numero === "string" ? req.body.numero : null,

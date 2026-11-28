@@ -122,7 +122,7 @@ test("Ecran unifie 'Factures fournisseurs' (V2) — fusion DocumentFournisseur +
 
   await t.test("statut 'a_traiter' pour un document Gmail/Dext pas encore envoye (a_valider)", async () => {
     await prisma.documentFournisseur.create({
-      data: { type: "facture", fichierNom: "en-attente.pdf", numero: "FA-2", montantTTC: 80, statutDext: "a_valider" },
+      data: { type: "facture", fichierNom: "en-attente.pdf", numero: "FA-2", montantHT: 65, montantTTC: 80, statutDext: "a_valider" },
     });
     const resultat = await listerFacturesFournisseursUnifiees(prisma, { statut: "a_traiter" });
     assert.equal(resultat.total, 1);
@@ -148,6 +148,31 @@ test("Ecran unifie 'Factures fournisseurs' (V2) — fusion DocumentFournisseur +
     assert.equal(page1.factures.length, 2);
     assert.equal(page1.total, 5);
     assert.notDeepEqual(page1.factures.map((f) => f.id), page2.factures.map((f) => f.id));
+  });
+
+  await t.test("statut 'a_corriger' quand HT ou TTC est manquant sur un document_fournisseur, meme deja envoye a Dext", async () => {
+    const pasEncoreEnvoye = await prisma.documentFournisseur.create({
+      data: { type: "facture", fichierNom: "manque-ht.pdf", numero: "FA-3", montantHT: null, montantTTC: 200, statutDext: "a_valider" },
+    });
+    const dejaEnvoyeIncomplet = await prisma.documentFournisseur.create({
+      data: { type: "facture", fichierNom: "deja-envoye-incomplet.pdf", numero: "FA-4", montantHT: 150, montantTTC: null, statutDext: "envoye" },
+    });
+
+    const aCorriger = await listerFacturesFournisseursUnifiees(prisma, { statut: "a_corriger" });
+    const ligne1 = aCorriger.factures.find((f) => f.fichierNom === "manque-ht.pdf");
+    const ligne2 = aCorriger.factures.find((f) => f.fichierNom === "deja-envoye-incomplet.pdf");
+    assert.ok(ligne1, "un document pas encore envoye mais incomplet doit apparaitre en 'a corriger'");
+    assert.ok(ligne2, "un document DEJA envoye a Dext mais incomplet doit rester 'a corriger' (jamais silencieusement 'validee')");
+    assert.equal(ligne1!.dejaEnvoyeeDext, false);
+    assert.equal(ligne2!.dejaEnvoyeeDext, true);
+
+    const detail1 = await obtenirDetailFactureFournisseurUnifiee(prisma, `document:${pasEncoreEnvoye.id}`);
+    assert.equal(detail1.statut, "a_corriger");
+    assert.equal(detail1.dejaEnvoyeeDext, false);
+    const detail2 = await obtenirDetailFactureFournisseurUnifiee(prisma, `document:${dejaEnvoyeIncomplet.id}`);
+    assert.equal(detail2.statut, "a_corriger");
+    assert.equal(detail2.dejaEnvoyeeDext, true);
+    assert.match(detail2.statutDetail, /déjà envoyée à Dext/i);
   });
 
   await t.test("fournisseurId : filtre precis pour la fiche fournisseur, jamais une correspondance en sous-chaine", async () => {

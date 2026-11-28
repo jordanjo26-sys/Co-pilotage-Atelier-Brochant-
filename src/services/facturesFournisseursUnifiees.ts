@@ -36,6 +36,13 @@ export interface FactureFournisseurUnifiee {
   montantTTC: number | null;
   statut: StatutFactureUnifiee;
   statutDetail: string;
+  // Vrai uniquement pour une facture document_fournisseur deja transferee a
+  // Dext (statutDext="envoye") mais neanmoins classee "a_corriger" faute de
+  // montant HT/TTC lisible : distingue, cote frontend, "a corriger avant
+  // envoi" de "deja envoyee, a completer pour mes propres enregistrements"
+  // (l'app n'a aucun acces direct a Dext pour corriger la-bas). Toujours
+  // false pour une archive comptable.
+  dejaEnvoyeeDext: boolean;
   fichierNom: string | null;
   mimeType: string | null;
   rapprochementStatut: string | null;
@@ -72,16 +79,38 @@ export interface ResultatFacturesFournisseursUnifiees {
   parPage: number;
 }
 
-function statutDocumentFournisseur(statutDext: string): { statut: StatutFactureUnifiee; detail: string } {
-  if (statutDext === "envoye") return { statut: "validee", detail: "Envoyée à Dext" };
-  if (statutDext === "archive") return { statut: "validee", detail: "Archivée (hors circuit Dext)" };
-  if (statutDext === "a_valider") return { statut: "a_traiter", detail: "À valider avant envoi à Dext" };
-  return { statut: "a_traiter", detail: "En attente d'envoi à Dext" };
+/**
+ * La complétude du montant (HT et TTC tous les deux lisibles) est évaluée
+ * AVANT le statut d'envoi Dext, et indépendamment de lui (demande explicite
+ * de l'utilisateur : plusieurs factures - scannées ou reçues par e-mail/
+ * Morgane - sont parties chez Dext sans aucun montant lisible, sans jamais
+ * apparaître "à corriger"). Une facture déjà envoyée mais incomplète reste
+ * donc "à corriger" (impossible de la renvoyer corrigée chez Dext,
+ * l'app n'y a accès que par e-mail - voir dejaEnvoyeeDext) plutôt que
+ * silencieusement "validée".
+ */
+function statutDocumentFournisseur(
+  statutDext: string,
+  montantHT: number | null,
+  montantTTC: number | null
+): { statut: StatutFactureUnifiee; detail: string; dejaEnvoyeeDext: boolean } {
+  const dejaEnvoyeeDext = statutDext === "envoye";
+  if (montantHT == null || montantTTC == null) {
+    return {
+      statut: "a_corriger",
+      detail: dejaEnvoyeeDext ? "Montant HT/TTC manquant (déjà envoyée à Dext)" : "Montant HT/TTC manquant",
+      dejaEnvoyeeDext,
+    };
+  }
+  if (dejaEnvoyeeDext) return { statut: "validee", detail: "Envoyée à Dext", dejaEnvoyeeDext };
+  if (statutDext === "archive") return { statut: "validee", detail: "Archivée (hors circuit Dext)", dejaEnvoyeeDext };
+  if (statutDext === "a_valider") return { statut: "a_traiter", detail: "À valider avant envoi à Dext", dejaEnvoyeeDext };
+  return { statut: "a_traiter", detail: "En attente d'envoi à Dext", dejaEnvoyeeDext };
 }
 
-function statutArchiveComptable(statut: string): { statut: StatutFactureUnifiee; detail: string } {
-  if (statut === "complete") return { statut: "validee", detail: "Complète" };
-  return { statut: "a_corriger", detail: "Informations à compléter" };
+function statutArchiveComptable(statut: string): { statut: StatutFactureUnifiee; detail: string; dejaEnvoyeeDext: boolean } {
+  if (statut === "complete") return { statut: "validee", detail: "Complète", dejaEnvoyeeDext: false };
+  return { statut: "a_corriger", detail: "Informations à compléter", dejaEnvoyeeDext: false };
 }
 
 const PAR_PAGE_DEFAUT = 25;
@@ -160,7 +189,7 @@ export async function listerFacturesFournisseursUnifiees(
 
   let factures: FactureFournisseurUnifiee[] = [
     ...documents.map((d): FactureFournisseurUnifiee => {
-      const { statut, detail } = statutDocumentFournisseur(d.statutDext);
+      const { statut, detail, dejaEnvoyeeDext } = statutDocumentFournisseur(d.statutDext, d.montantHT, d.montantTTC);
       return {
         id: `document:${d.id}`,
         source: "document_fournisseur",
@@ -172,6 +201,7 @@ export async function listerFacturesFournisseursUnifiees(
         montantTTC: d.montantTTC,
         statut,
         statutDetail: detail,
+        dejaEnvoyeeDext,
         fichierNom: d.fichierNom,
         mimeType: d.mimeType,
         rapprochementStatut: d.mouvementBancaireId ? "rapproche" : null,
@@ -179,7 +209,7 @@ export async function listerFacturesFournisseursUnifiees(
       };
     }),
     ...archives.map((a): FactureFournisseurUnifiee => {
-      const { statut, detail } = statutArchiveComptable(a.statut);
+      const { statut, detail, dejaEnvoyeeDext } = statutArchiveComptable(a.statut);
       return {
         id: `archive:${a.id}`,
         source: "archive_comptable",
@@ -191,6 +221,7 @@ export async function listerFacturesFournisseursUnifiees(
         montantTTC: a.montantTTC,
         statut,
         statutDetail: detail,
+        dejaEnvoyeeDext,
         fichierNom: a.fichierNom,
         mimeType: a.mimeType,
         rapprochementStatut: a.mouvementBancaireId ? "rapproche" : null,
@@ -358,7 +389,7 @@ export async function obtenirDetailFactureFournisseurUnifiee(
       include: { fournisseur: { select: { nom: true } } },
     });
     if (!d) throw new FactureFournisseurUnifieeError("Document introuvable.");
-    const { statut, detail } = statutDocumentFournisseur(d.statutDext);
+    const { statut, detail, dejaEnvoyeeDext } = statutDocumentFournisseur(d.statutDext, d.montantHT, d.montantTTC);
     const historique: Array<{ date: Date; libelle: string }> = [];
     if (d.dateReceptionMail) historique.push({ date: d.dateReceptionMail, libelle: `Reçue par e-mail${d.gmailExpediteur ? ` de ${d.gmailExpediteur}` : ""}` });
     historique.push({ date: d.createdAt, libelle: "Enregistrée dans Copilote Atelier Brochant" });
@@ -377,6 +408,7 @@ export async function obtenirDetailFactureFournisseurUnifiee(
       montantTTC: d.montantTTC,
       statut,
       statutDetail: detail,
+      dejaEnvoyeeDext,
       fichierNom: d.fichierNom,
       mimeType: d.mimeType,
       categorie: null,
@@ -392,7 +424,7 @@ export async function obtenirDetailFactureFournisseurUnifiee(
 
   const a = await prisma.archiveComptable.findUnique({ where: { id: sourceId } });
   if (!a) throw new FactureFournisseurUnifieeError("Archive introuvable.");
-  const { statut, detail } = statutArchiveComptable(a.statut);
+  const { statut, detail, dejaEnvoyeeDext } = statutArchiveComptable(a.statut);
   const historique: Array<{ date: Date; libelle: string }> = [
     { date: a.createdAt, libelle: a.origine === "ovh_api" ? "Synchronisée depuis OVHcloud" : "Importée dans l'archive comptable" },
   ];
@@ -409,6 +441,7 @@ export async function obtenirDetailFactureFournisseurUnifiee(
     montantTTC: a.montantTTC,
     statut,
     statutDetail: detail,
+    dejaEnvoyeeDext,
     fichierNom: a.fichierNom,
     mimeType: a.mimeType,
     categorie: a.categorie,
