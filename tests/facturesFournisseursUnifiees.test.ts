@@ -150,6 +150,54 @@ test("Ecran unifie 'Factures fournisseurs' (V2) — fusion DocumentFournisseur +
     assert.notDeepEqual(page1.factures.map((f) => f.id), page2.factures.map((f) => f.id));
   });
 
+  await t.test("fournisseurId : filtre precis pour la fiche fournisseur, jamais une correspondance en sous-chaine", async () => {
+    const edf = await prisma.fournisseur.create({ data: { nom: "EDF" } });
+    await prisma.documentFournisseur.create({
+      data: { type: "facture", fichierNom: "edf-gmail.pdf", numero: "EDF-G1", montantTTC: 42, statutDext: "a_valider", fournisseurId: edf.id },
+    });
+    // Autre fournisseur dont le nom CONTIENT "EDF" comme sous-chaine : ne
+    // doit jamais apparaitre dans la fiche de "EDF" (verifie l'absence de
+    // faux positif par rapport a fournisseurNom, qui lui est volontairement
+    // une recherche en sous-chaine pour la barre de recherche globale).
+    const edfEnr = await prisma.fournisseur.create({ data: { nom: "EDF ENR" } });
+    await prisma.documentFournisseur.create({
+      data: { type: "facture", fichierNom: "edf-enr.pdf", numero: "EDF-ENR-1", montantTTC: 99, statutDext: "a_valider", fournisseurId: edfEnr.id },
+    });
+    // Une archive comptable (jamais de fournisseurId, seulement un nom
+    // denormalise) du MEME "EDF" : doit rester incluse via la correspondance
+    // exacte par nom (fournisseurNomExact).
+    await prisma.archiveComptable.create({
+      data: {
+        fichierNom: "edf-archive.pdf",
+        cheminFichier: "/tmp/inexistant-edf-archive.pdf",
+        mimeType: "application/pdf",
+        fournisseurNom: "EDF",
+        numero: "EDF-A1",
+        montantTTC: 55,
+        statut: "complete",
+        origine: "zip_manuel",
+      },
+    });
+    // Une archive du fournisseur similaire : ne doit jamais apparaitre non
+    // plus (nom different, meme avec "EDF" en sous-chaine).
+    await prisma.archiveComptable.create({
+      data: {
+        fichierNom: "edf-enr-archive.pdf",
+        cheminFichier: "/tmp/inexistant-edf-enr-archive.pdf",
+        mimeType: "application/pdf",
+        fournisseurNom: "EDF ENR",
+        numero: "EDF-ENR-A1",
+        montantTTC: 77,
+        statut: "complete",
+        origine: "zip_manuel",
+      },
+    });
+
+    const fiche = await listerFacturesFournisseursUnifiees(prisma, { fournisseurId: edf.id, fournisseurNomExact: "EDF" });
+    const fichiers = fiche.factures.map((f) => f.fichierNom).sort();
+    assert.deepEqual(fichiers, ["edf-archive.pdf", "edf-gmail.pdf"], "seuls les documents/archives du VRAI EDF doivent apparaitre, jamais EDF ENR");
+  });
+
   await t.test("dateDebut/dateFin filtrent par date de facturation, et 'a corriger' reste toujours accessible hors periode", async () => {
     // Une facture validee en dehors de la periode testee (janvier) : ne doit
     // pas apparaitre dans le filtre de periode.

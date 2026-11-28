@@ -2,6 +2,20 @@ const fmtMontant = (n) => new Intl.NumberFormat("fr-FR", { style: "currency", cu
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString("fr-FR") : "—");
 const echapper = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// Badge clair "À compléter" (point 6 de la mission ergonomie) pour un champ
+// de facture reellement manquant (fournisseur non identifie, date non
+// lisible sur le document) - jamais pour un montant (qui reste son propre
+// badge/alerte dedie, voir renduMontantFacture - jamais invente a 0), ni
+// pour un champ simplement optionnel ailleurs (ex. "dernier document" d'un
+// fournisseur qui n'en a encore aucun).
+const BADGE_A_COMPLETER = `<span class="badge badge-palier-ambre">À compléter</span>`;
+function renduFournisseurOuACompleter(nom) {
+  return nom ? echapper(nom) : BADGE_A_COMPLETER;
+}
+function renduDateFactureOuACompleter(iso) {
+  return iso ? echapper(fmtDate(iso)) : BADGE_A_COMPLETER;
+}
+
 // Justification d'une proposition IA (Google Ads/Reseaux sociaux/PagesJaunes,
 // cartes .decision-carte) : tronquee avec un "Voir plus" au-dela d'un seuil
 // de longueur, demande explicite de l'utilisateur ("juste la justification
@@ -260,20 +274,31 @@ function mettreAJourBadges() {
 
 const CLE_ONGLET_ACTIF = "copilote_onglet_actif";
 
+// Prefixes de tous les panneaux de detail crees via creerPanneauDetail
+// (voir plus bas) - utilise par basculerOnglet ci-dessous pour fermer tout
+// panneau reste ouvert en changeant d'onglet, quel qu'il soit.
+const PREFIXES_PANNEAU_DETAIL = ["mouv", "suivimois", "ff", "encours", "dextenv", "visio", "archv2", "frn"];
+
 function basculerOnglet(nom) {
   const panneauExiste = document.querySelector(`.onglet-panneau[data-panneau="${nom}"]`);
   if (!panneauExiste) return;
-  // Ferme le panneau de detail d'une facture fournisseur s'il est reste
-  // ouvert (ex. l'utilisateur quitte l'onglet Factures via la barre de
-  // navigation plutot que par la croix de fermeture) : sinon son calque
-  // assombri (#ff-detail-overlay, position:fixed independant des onglets)
-  // continue de s'afficher par-dessus N'IMPORTE QUEL autre onglet,
-  // indefiniment - bug reel signale par l'utilisateur ("fondu derangeant"
-  // persistant, y compris sur Accueil), reproduit et confirme : la bascule
-  // d'onglet ne touchait jusqu'ici jamais a ce panneau, independant de la
-  // structure .onglet/.onglet-panneau.
-  const detailPanneau = document.getElementById("ff-detail-panneau");
-  if (detailPanneau && detailPanneau.classList.contains("ouvert")) ffFermerDetail();
+  // Ferme TOUT panneau de detail reste ouvert (ex. l'utilisateur quitte un
+  // onglet via la barre de navigation plutot que par la croix de fermeture) :
+  // sinon son calque assombri (#xxx-detail-overlay, position:fixed
+  // independant des onglets) continue de s'afficher par-dessus N'IMPORTE
+  // QUEL autre onglet, indefiniment. Corrige initialement (cas special
+  // "ff" seul) pour un "fondu derangeant" persistant signale par
+  // l'utilisateur ; generalise ensuite a tous les panneaux (archv2,
+  // encours, dextenv...) apres un second signalement - un bouton
+  // "Supprimer" de facture restait affiche par-dessus Fournisseurs en
+  // changeant d'onglet sans fermer le panneau Comptabilite au prealable,
+  // puisque seul "ff" etait traite ici.
+  PREFIXES_PANNEAU_DETAIL.forEach((prefixe) => {
+    const panneau = document.getElementById(`${prefixe}-detail-panneau`);
+    if (!panneau || !panneau.classList.contains("ouvert")) return;
+    const fermer = window[`${prefixe}FermerDetail`];
+    if (typeof fermer === "function") fermer();
+  });
   document.querySelectorAll(".onglet").forEach((b) => {
     const actif = b.dataset.onglet === nom;
     b.classList.toggle("actif", actif);
@@ -1471,16 +1496,19 @@ async function chargerStatutGmail() {
     return;
   }
 
+  // Ligne compacte toujours visible (point 5 de la mission ergonomie) :
+  // statut reel + derniere synchro, sans les commandes - celles-ci restent
+  // accessibles juste en dessous, repliees par defaut (<details>), jamais
+  // supprimees.
   div.innerHTML = `
-    <p class="gmail-connecte">
-      <span class="statut-dot">Connecté</span> — <span class="adresse">${echapper(data.compteEmail)}</span><br/>
-      Dernière synchronisation : ${data.derniereSynchro ? fmtDate(data.derniereSynchro) : "jamais"}
+    <p class="cab-ligne-compacte">
+      <span class="statut-dot">Connecté</span> — ${echapper(data.compteEmail)} · Dernière synchro : ${data.derniereSynchro ? fmtDate(data.derniereSynchro) : "jamais"}
     </p>
-    <button type="button" id="btn-sync-gmail" class="ghost">Synchroniser maintenant</button>
-    <div id="resultat-sync-gmail"></div>
     <details class="fournisseur-documents">
-      <summary>Synchronisation historique (au-delà des 14 derniers jours)</summary>
-      <p class="aide-inline">La synchronisation automatique ne regarde que les 14 derniers jours (fenêtre volontairement limitée, une fenêtre plus large a déjà provoqué un dépassement du quota Gmail). Pour retrouver des factures plus anciennes et les envoyer vers Dext, choisis une date de départ — ça peut prendre du temps sur une longue période, c'est normal.</p>
+      <summary>Gérer la synchronisation</summary>
+      <button type="button" id="btn-sync-gmail" class="ghost">Synchroniser maintenant</button>
+      <div id="resultat-sync-gmail"></div>
+      <p class="aide-inline" style="margin-top:10px">Synchronisation historique (au-delà des 14 derniers jours, fenêtre volontairement limitée — une fenêtre plus large a déjà provoqué un dépassement du quota Gmail) :</p>
       <div class="ligne-boutons" style="margin: 10px 0; flex-wrap: wrap; align-items: center; gap: 8px;">
         <label class="aide-inline">Depuis le <input type="date" id="gmail-sync-historique-depuis" /></label>
         <button type="button" id="btn-sync-gmail-historique" class="ghost">Synchroniser depuis cette date</button>
@@ -2671,6 +2699,9 @@ async function chargerAnomalies() {
   const anomalies = await res.json();
   const liste = document.getElementById("liste-anomalies");
 
+  const compte = document.getElementById("anomalies-compte");
+  if (compte) compte.textContent = `${anomalies.length} anomalie(s) à valider`;
+
   if (anomalies.length === 0) {
     liste.innerHTML = `<p class="liste-vide">Aucune anomalie en attente.</p>`;
     document.getElementById("barre-actions-anomalies").hidden = true;
@@ -3149,11 +3180,16 @@ let facturesDextEnvoyeesBrutes = [];
 // "Envoyées à Dext" est toujours au statut unifie "validee", "Factures en
 // cours" toujours "a_traiter" - seul le detail ("classé par IA...") varie.
 function dextenvConstruireLigneTable(d) {
+  // "fournisseurNom" : germe stable pour l'avatar (initiale/couleur), jamais
+  // affiche tel quel - voir fournisseurAffiche pour le texte reellement
+  // montre (badge "À compléter" si vraiment rien n'est identifiable,
+  // point 6 de la mission ergonomie).
   const fournisseurNom = d.fournisseur ? d.fournisseur.nom : d.gmailExpediteur || "Expéditeur inconnu";
+  const fournisseurAffiche = renduFournisseurOuACompleter(d.fournisseur?.nom || d.gmailExpediteur);
   return `
     <tr class="cab-ligne-cliquable" onclick="dextenvOuvrirDetail('${d.id}')">
       <td>${fmtDate(d.createdAt)}</td>
-      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(fournisseurNom)}">${echapper(initialesFournisseur(fournisseurNom))}</span>${echapper(fournisseurNom)}</span></td>
+      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(fournisseurNom)}">${echapper(initialesFournisseur(fournisseurNom))}</span>${fournisseurAffiche}</span></td>
       <td>${echapper(d.numero || "—")}</td>
       <td class="num">${d.montantTTC != null ? fmtMontant(d.montantTTC) : "—"}</td>
       <td>${ffRenduStatutPoint("validee", d.classifiePar === "ia" ? "Classé par IA, à vérifier" : undefined)}</td>
@@ -3163,7 +3199,7 @@ function dextenvConstruireLigneTable(d) {
 function dextenvConstruireCarteLigne(d) {
   const fournisseurNom = d.fournisseur ? d.fournisseur.nom : d.gmailExpediteur || "Expéditeur inconnu";
   return construireCarteLigne({
-    titre: echapper(fournisseurNom),
+    titre: renduFournisseurOuACompleter(d.fournisseur?.nom || d.gmailExpediteur),
     avatarTexte: initialesFournisseur(fournisseurNom),
     avatarCouleur: couleurAvatarFournisseur(fournisseurNom),
     montant: d.montantTTC != null ? echapper(fmtMontant(d.montantTTC)) : "—",
@@ -3328,13 +3364,22 @@ function creerPanneauDetail(prefixe, { chargerDetail, rendu, chargerDocument }) 
     panneau.hidden = false;
     overlay.hidden = false;
     requestAnimationFrame(() => panneau.classList.add("ouvert"));
-    basculerOnglet("details");
+    // Premier onglet du panneau, plutot que "details" code en dur : tous
+    // les panneaux existants (details/document/historique) commencent par
+    // "details", mais la fiche fournisseur (factures/informations) a un
+    // jeu d'onglets different - generique desormais.
+    basculerOnglet(panneau.querySelector(".cab-detail-onglet")?.dataset.detailOnglet || "details");
 
     el("titre").textContent = "Chargement…";
     el("statut").innerHTML = "";
-    el("details").innerHTML = "";
-    el("document").innerHTML = "";
     el("actions").innerHTML = "";
+    // Vide chaque onglet de contenu existant pour CE panneau, quels que
+    // soient ses noms d'onglet - generique, plutot que les deux noms
+    // autrefois codes en dur ici (qui auraient plante sur tout autre jeu
+    // d'onglets et, au passage, ne reinitialisaient jamais "historique").
+    panneau.querySelectorAll("[data-detail-panneau]").forEach((p) => {
+      p.innerHTML = "";
+    });
 
     try {
       const detail = await chargerDetail(id);
@@ -3588,8 +3633,8 @@ async function chargerFacturesFournisseursUnifiees() {
       .map(
         (f) => `
       <tr class="cab-ligne-cliquable${ffEtat.detailId === f.id ? " cab-ligne-selectionnee" : ""}" onclick="ffOuvrirDetail('${f.id}')">
-        <td>${fmtDate(f.date)}</td>
-        <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(f.fournisseurNom)}">${echapper(initialesFournisseur(f.fournisseurNom))}</span>${echapper(f.fournisseurNom || "Fournisseur inconnu")}</span></td>
+        <td>${renduDateFactureOuACompleter(f.date)}</td>
+        <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(f.fournisseurNom)}">${echapper(initialesFournisseur(f.fournisseurNom))}</span>${renduFournisseurOuACompleter(f.fournisseurNom)}</span></td>
         <td>${echapper(f.numero || "—")}</td>
         <td class="num">${f.montantTTC != null ? fmtMontant(f.montantTTC) : "—"}</td>
         <td>${ffRenduStatutPoint(f.statut, f.statutDetail)}</td>
@@ -3599,11 +3644,11 @@ async function chargerFacturesFournisseursUnifiees() {
     cartes.innerHTML = resultat.factures
       .map((f) =>
         construireCarteLigne({
-          titre: echapper(f.fournisseurNom || "Fournisseur inconnu"),
+          titre: renduFournisseurOuACompleter(f.fournisseurNom),
           avatarTexte: initialesFournisseur(f.fournisseurNom),
           avatarCouleur: couleurAvatarFournisseur(f.fournisseurNom),
           montant: f.montantTTC != null ? echapper(fmtMontant(f.montantTTC)) : "—",
-          metaGauche: `${echapper(fmtDate(f.date))}${f.numero ? ` · ${echapper(f.numero)}` : ""}`,
+          metaGauche: `${renduDateFactureOuACompleter(f.date)}${f.numero ? ` · ${echapper(f.numero)}` : ""}`,
           statutHtml: ffRenduStatutPoint(f.statut, f.statutDetail),
           onclick: `ffOuvrirDetail('${f.id}')`,
           supprimer: f.source === "document_fournisseur" ? `ffSupprimerDocument('${f.sourceId}', ${f.statut === "validee"}, this)` : undefined,
@@ -3725,18 +3770,32 @@ function ffBasculerOngletDetail(nom) {
   ffPanneau.basculerOnglet(nom);
 }
 
-function ffOuvrirDetail(id) {
+function ffOuvrirDetail(id, { retourFournisseurId } = {}) {
   ffEtat.detailId = id;
   ffEtat.detailOnglet = "details";
+  // Present uniquement quand ce panneau est ouvert depuis la fiche
+  // fournisseur (frnOuvrirFactureDetail) : ajoute un bouton "Retour" dans
+  // ffRenduDetail ci-dessous, jamais present en ouvrant depuis l'ecran
+  // "Factures fournisseurs" lui-meme.
+  ffEtat.retourFournisseurId = retourFournisseurId || null;
   ffPanneau.ouvrir(id);
 }
 window.ffOuvrirDetail = ffOuvrirDetail;
 
 function ffFermerDetail() {
   ffEtat.detailId = null;
+  ffEtat.retourFournisseurId = null;
   ffDetailCourant = null;
   ffPanneau.fermer();
 }
+
+/** Bouton "Retour" affiche quand la facture a ete ouverte depuis la fiche fournisseur (voir ffOuvrirDetail) - rouvre cette fiche en restaurant la periode qui y etait choisie. */
+function ffRetourFournisseur() {
+  const fournisseurId = ffEtat.retourFournisseurId;
+  ffFermerDetail();
+  if (fournisseurId) frnOuvrirDetail(fournisseurId, { restaurerPeriode: true });
+}
+window.ffRetourFournisseur = ffRetourFournisseur;
 
 function ffRenduDetail(detail) {
   document.getElementById("ff-detail-titre").textContent = detail.numero || detail.fichierNom || "Facture";
@@ -3745,8 +3804,8 @@ function ffRenduDetail(detail) {
   statutSpan.textContent = detail.statutDetail || LIBELLES_STATUT_FACTURE_UNIFIEE[detail.statut] || detail.statut;
 
   const lignes = [
-    ["Fournisseur", echapper(detail.fournisseurNom || "—")],
-    ["Date de facture", echapper(fmtDate(detail.date))],
+    ["Fournisseur", renduFournisseurOuACompleter(detail.fournisseurNom)],
+    ["Date de facture", renduDateFactureOuACompleter(detail.date)],
     ["Montant HT", detail.montantHT != null ? echapper(fmtMontant(detail.montantHT)) : "—"],
   ];
   document.getElementById("ff-detail-details").innerHTML = `
@@ -3792,7 +3851,22 @@ function ffRenduDetail(detail) {
   // cote serveur, qui evite que ca se reproduise a l'avenir - ceci permet de
   // nettoyer les fiches deja creees avant ce correctif).
   if (detail.source === "document_fournisseur") {
-    actions.innerHTML += `<button type="button" class="ghost" onclick="ffSupprimerDocument('${detail.sourceId}', ${detail.statut === "validee"}, this)">Supprimer</button>`;
+    // insertAdjacentHTML (jamais actions.innerHTML += "...") : "+=" relit et
+    // reconstruit TOUS les noeuds de actions, y compris les boutons ajoutes
+    // juste au-dessus, ce qui detacherait silencieusement leur
+    // addEventListener (meme classe de bug corrigee ailleurs, voir
+    // archv2RenduDetail).
+    actions.insertAdjacentHTML(
+      "beforeend",
+      `<button type="button" class="ghost" onclick="ffSupprimerDocument('${detail.sourceId}', ${detail.statut === "validee"}, this)">Supprimer</button>`
+    );
+  }
+
+  // Bouton de retour : uniquement quand ce panneau a ete ouvert depuis la
+  // fiche fournisseur (voir ffOuvrirDetail/frnOuvrirFactureDetail) - jamais
+  // en ouvrant directement depuis l'ecran "Factures fournisseurs".
+  if (ffEtat.retourFournisseurId) {
+    actions.insertAdjacentHTML("afterbegin", `<button type="button" class="ghost" onclick="ffRetourFournisseur()">← Retour au fournisseur</button>`);
   }
 
   if (ffEtat.detailOnglet === "document") ffChargerDocumentDetail();
@@ -3876,10 +3950,11 @@ async function chargerFacturesDextEnvoyees() {
 // ecran garde son propre filtre serveur, jamais fusionne.
 function encoursConstruireLigneTable(d) {
   const fournisseurNom = d.fournisseur ? d.fournisseur.nom : d.gmailExpediteur || "Expéditeur inconnu";
+  const fournisseurAffiche = renduFournisseurOuACompleter(d.fournisseur?.nom || d.gmailExpediteur);
   return `
     <tr class="cab-ligne-cliquable" onclick="encoursOuvrirDetail('${d.id}')">
       <td>${fmtDate(d.dateReceptionMail || d.createdAt)}</td>
-      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(fournisseurNom)}">${echapper(initialesFournisseur(fournisseurNom))}</span>${echapper(fournisseurNom)}</span></td>
+      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(fournisseurNom)}">${echapper(initialesFournisseur(fournisseurNom))}</span>${fournisseurAffiche}</span></td>
       <td>${echapper(d.numero || "—")}</td>
       <td class="num">${d.montantTTC != null ? fmtMontant(d.montantTTC) : "—"}</td>
       <td>${ffRenduStatutPoint("a_traiter", d.classifiePar === "ia" ? "Classé par IA, à vérifier" : undefined)}</td>
@@ -3889,7 +3964,7 @@ function encoursConstruireLigneTable(d) {
 function encoursConstruireCarteLigne(d) {
   const fournisseurNom = d.fournisseur ? d.fournisseur.nom : d.gmailExpediteur || "Expéditeur inconnu";
   return construireCarteLigne({
-    titre: echapper(fournisseurNom),
+    titre: renduFournisseurOuACompleter(d.fournisseur?.nom || d.gmailExpediteur),
     avatarTexte: initialesFournisseur(fournisseurNom),
     avatarCouleur: couleurAvatarFournisseur(fournisseurNom),
     montant: d.montantTTC != null ? echapper(fmtMontant(d.montantTTC)) : "—",
@@ -4051,7 +4126,7 @@ function encoursRenduDetail(detail) {
   statutSpan.textContent = detail.statutDetail || LIBELLES_STATUT_FACTURE_UNIFIEE[detail.statut] || detail.statut;
 
   const lignes = [
-    ["Fournisseur", `<span class="fournisseur-nom-resolu-${detail.sourceId}">${echapper(detail.fournisseurNom || "Expéditeur inconnu")}</span>`],
+    ["Fournisseur", `<span class="fournisseur-nom-resolu-${detail.sourceId}">${renduFournisseurOuACompleter(detail.fournisseurNom)}</span>`],
     ["Reçue le", echapper(fmtDate(detail.dateReceptionMail || detail.date))],
   ];
   document.getElementById("encours-detail-details").innerHTML = `
@@ -4088,7 +4163,7 @@ function dextenvRenduDetail(detail) {
   statutSpan.textContent = detail.statutDetail || LIBELLES_STATUT_FACTURE_UNIFIEE[detail.statut] || detail.statut;
 
   const lignes = [
-    ["Fournisseur", echapper(detail.fournisseurNom || detail.gmailExpediteur || "Expéditeur inconnu")],
+    ["Fournisseur", renduFournisseurOuACompleter(detail.fournisseurNom || detail.gmailExpediteur)],
     ["Envoyée le", echapper(fmtDate(detail.createdAt))],
   ];
   document.getElementById("dextenv-detail-details").innerHTML = `
@@ -4577,10 +4652,63 @@ async function saisirMontantFacture(id, bouton, montantHTActuel, montantTTCActue
 }
 window.saisirMontantFacture = saisirMontantFacture;
 
+// Etat de la liste Fournisseurs (recherche/filtre) - persiste tant que la
+// page n'est pas rechargee, pour qu'ouvrir une fiche puis revenir en
+// arriere (fermer le panneau) retrouve exactement la meme liste filtree
+// (demande explicite de l'utilisateur, point 7 de la mission ergonomie).
+const frnEtat = { recherche: "", filtre: "" };
+let frnFournisseursBruts = [];
+
+function frnConstruireLigneTable(f) {
+  return `
+    <tr class="cab-ligne-cliquable" onclick="frnOuvrirDetail('${f.id}')">
+      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(f.nom)}">${echapper(initialesFournisseur(f.nom))}</span>${echapper(f.nom)}</span></td>
+      <td class="num">${f.nbFactures}</td>
+      <td class="num">${f.nbEnAttente > 0 ? `<span class="badge badge-palier-ambre">${f.nbEnAttente}</span>` : "—"}</td>
+      <td>${f.dernierDocumentLe ? fmtDate(f.dernierDocumentLe) : "—"}</td>
+    </tr>`;
+}
+
+function frnConstruireCarteLigne(f) {
+  return construireCarteLigne({
+    titre: echapper(f.nom),
+    avatarTexte: initialesFournisseur(f.nom),
+    avatarCouleur: couleurAvatarFournisseur(f.nom),
+    montant: `${f.nbFactures} facture(s)`,
+    metaGauche: f.dernierDocumentLe ? `Dernier document le ${fmtDate(f.dernierDocumentLe)}` : "Aucun document",
+    statutHtml: f.nbEnAttente > 0 ? `<span class="badge badge-palier-ambre">${f.nbEnAttente} à traiter</span>` : "",
+    onclick: `frnOuvrirDetail('${f.id}')`,
+  });
+}
+
+function frnAfficherListeFiltree() {
+  const recherche = frnEtat.recherche.toLowerCase();
+  const fournisseurs = frnFournisseursBruts.filter((f) => {
+    if (recherche && !f.nom.toLowerCase().includes(recherche)) return false;
+    if (frnEtat.filtre === "a_traiter" && f.nbEnAttente === 0) return false;
+    return true;
+  });
+
+  const tbody = document.getElementById("frn-tbody");
+  const cartes = document.getElementById("frn-cartes");
+  const vide = document.getElementById("frn-etat-vide");
+  if (!tbody) return;
+
+  if (fournisseurs.length === 0) {
+    tbody.innerHTML = "";
+    cartes.innerHTML = "";
+    vide.hidden = false;
+    return;
+  }
+  vide.hidden = true;
+  tbody.innerHTML = fournisseurs.map(frnConstruireLigneTable).join("");
+  cartes.innerHTML = fournisseurs.map(frnConstruireCarteLigne).join("");
+}
+
 async function chargerFournisseurs() {
   const res = await fetch("/api/fournisseurs");
   const fournisseurs = await res.json();
-  const liste = document.getElementById("liste-fournisseurs");
+  frnFournisseursBruts = fournisseurs;
 
   // Suggestions pour le champ "Fournisseur" du scanner de documents papier
   // (voir plus haut) : evite de retaper un nom deja connu, sans empecher
@@ -4588,37 +4716,250 @@ async function chargerFournisseurs() {
   const datalistScan = document.getElementById("scan-liste-fournisseurs");
   if (datalistScan) datalistScan.innerHTML = fournisseurs.map((f) => `<option value="${echapper(f.nom)}"></option>`).join("");
 
-  if (fournisseurs.length === 0) {
-    liste.innerHTML = `<p class="liste-vide">Aucun fournisseur identifié pour le moment.</p>`;
-    return;
+  frnAfficherListeFiltree();
+
+  const champRecherche = document.getElementById("frn-recherche");
+  if (champRecherche && !champRecherche.dataset.initialise) {
+    champRecherche.value = frnEtat.recherche;
+    champRecherche.addEventListener("input", () => {
+      frnEtat.recherche = champRecherche.value;
+      frnAfficherListeFiltree();
+    });
+    champRecherche.dataset.initialise = "1";
+  }
+  const segments = document.getElementById("frn-segments");
+  if (segments && !segments.dataset.initialise) {
+    segments.querySelectorAll(".cab-segment").forEach((bouton) => {
+      bouton.addEventListener("click", () => {
+        frnEtat.filtre = bouton.dataset.filtre;
+        segments.querySelectorAll(".cab-segment").forEach((b) => {
+          b.classList.toggle("actif", b === bouton);
+          b.setAttribute("aria-selected", b === bouton ? "true" : "false");
+        });
+        frnAfficherListeFiltree();
+      });
+    });
+    segments.dataset.initialise = "1";
+  }
+}
+
+// ===== Fiche fournisseur (panneau de detail, point 2/3 de la mission
+// ergonomie) : deux vues (Factures et documents / Informations), sur le
+// meme modele que les autres ecrans (creerPanneauDetail). Reutilise
+// listerFacturesFournisseursUnifiees (filtre fournisseurId precis, voir
+// facturesFournisseursUnifiees.ts) pour afficher TOUTES les factures du
+// fournisseur (Gmail/scan ET import manuel) sans aucune duplication avec
+// l'ecran "Factures fournisseurs" - cliquer sur une facture ouvre
+// exactement le meme panneau de detail (ffOuvrirDetail), jamais une copie.
+let frnDetailCourant = null;
+let frnPeriodeSelecteur = null;
+
+const frnPanneau = creerPanneauDetail("frn", {
+  chargerDetail: async (id) => {
+    const res = await fetch(`/api/fournisseurs/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Fournisseur introuvable.");
+    const detail = await res.json();
+    if (!detail) throw new Error("Fournisseur introuvable.");
+    frnDetailCourant = detail;
+    return detail;
+  },
+  rendu: (detail) => frnRenduDetail(detail),
+  chargerDocument: () => {},
+});
+
+function frnBasculerOngletDetail(nom) {
+  frnPanneau.basculerOnglet(nom);
+}
+window.frnBasculerOngletDetail = frnBasculerOngletDetail;
+
+function frnOuvrirDetail(id, { restaurerPeriode } = {}) {
+  frnEtat.restaurerPeriodePour = restaurerPeriode ? id : null;
+  frnPanneau.ouvrir(id);
+}
+window.frnOuvrirDetail = frnOuvrirDetail;
+
+function frnFermerDetail() {
+  frnDetailCourant = null;
+  frnPeriodeSelecteur = null;
+  frnPanneau.fermer();
+}
+window.frnFermerDetail = frnFermerDetail;
+
+function frnRenduDetail(detail) {
+  document.getElementById("frn-detail-titre").textContent = detail.nom;
+  const statutSpan = document.getElementById("frn-detail-statut");
+  const nbEnAttente = detail.documents.filter((d) => d.statutDext === "a_valider").length;
+  statutSpan.innerHTML = nbEnAttente > 0 ? `<span class="badge badge-palier-ambre">${nbEnAttente} à traiter</span>` : "";
+
+  // Vue "Factures et documents" (par defaut) : selecteur de periode commun
+  // (meme composant que les autres ecrans) + la liste unifiee de ce seul
+  // fournisseur + les documents non-facture (avoir/bon_enlevement/releve/
+  // devis/ambigu, absents de l'ecran unifie - voir le commentaire en tete
+  // de facturesFournisseursUnifiees.ts).
+  const conteneurFactures = document.getElementById("frn-detail-factures");
+  conteneurFactures.innerHTML = `
+    <div class="cab-toolbar">
+      <select id="frn-periode-type" title="Période" aria-label="Choisir la période"></select>
+      <span id="frn-periode-secondaire" class="cab-periode-secondaire"></span>
+    </div>
+    <div id="frn-detail-factures-liste">Chargement…</div>
+    <div id="frn-detail-documents-autres"></div>`;
+
+  frnPeriodeSelecteur = creerSelecteurPeriode("frn", {
+    defaut: "toutes",
+    onChange: (periode) => frnChargerFactures(detail, periode),
+  });
+  if (frnEtat.restaurerPeriodePour === detail.id && frnEtat.dernierePeriodeEtat) {
+    frnPeriodeSelecteur.restaurerEtat(frnEtat.dernierePeriodeEtat);
+  }
+  frnEtat.restaurerPeriodePour = null;
+  frnChargerFactures(detail, frnPeriodeSelecteur ? frnPeriodeSelecteur.resoudre() : {});
+
+  const documentsAutres = detail.documents.filter((d) => d.type !== "facture");
+  document.getElementById("frn-detail-documents-autres").innerHTML = documentsAutres.length
+    ? `<h4 class="cab-sous-titre">Autres documents (avoirs, bons d'enlèvement, relevés, devis…)</h4>
+       <div class="cab-liste-compacte">${documentsAutres.map(frnConstruireLigneDocumentAutre).join("")}</div>`
+    : "";
+
+  // Vue "Informations" : donnees de fiche + actions de gestion existantes
+  // (demande explicite : regrouper ici Renommer, et par extension la
+  // suppression de la fiche elle-meme - jamais dans le pied persistant,
+  // visible meme en consultant les factures, pour une action aussi rare
+  // et sensible).
+  const peutSupprimer = detail.documents.filter((d) => d.type === "facture").length === 0;
+  document.getElementById("frn-detail-informations").innerHTML = `
+    <div class="cab-detail-ligne"><span>Nom</span><span>${echapper(detail.nom)}</span></div>
+    <div class="cab-detail-ligne"><span>Mode de réception</span><span>${echapper(detail.modeReception || "E-mail (Gmail)")}</span></div>
+    <div class="cab-detail-ligne"><span>Factures</span><span>${detail.documents.filter((d) => d.type === "facture").length}</span></div>
+    <div class="cab-detail-ligne"><span>Documents au total</span><span>${detail.documents.length}</span></div>
+    <div class="cab-detail-actions-secondaires">
+      <button type="button" class="ghost" id="frn-detail-btn-renommer">${icone("crayon")} Renommer le fournisseur</button>
+      ${
+        peutSupprimer
+          ? `<button type="button" class="ghost" id="frn-detail-btn-supprimer">${icone("corbeille")} Supprimer la fiche</button>`
+          : `<p class="aide-inline">Fiche non supprimable : au moins une facture réelle y est rattachée.</p>`
+      }
+    </div>`;
+  document.getElementById("frn-detail-btn-renommer").addEventListener("click", async () => {
+    await renommerFournisseurEtRafraichir(detail.id, detail.nom);
+  });
+  if (peutSupprimer) {
+    document.getElementById("frn-detail-btn-supprimer").addEventListener("click", async (e) => {
+      await supprimerFournisseur(detail.id, e.currentTarget);
+      if (!document.getElementById("frn-detail-btn-supprimer")) frnFermerDetail();
+    });
   }
 
-  liste.innerHTML = fournisseurs
-    .map(
-      (f) => `
-    <div class="fournisseur-carte">
-      <div class="fournisseur-nom">${echapper(f.nom)}</div>
-      <div class="anomalie-meta">
-        ${f.nbFactures} facture(s) · ${f.nbDocuments} document(s) au total
-        ${f.nbEnAttente > 0 ? ` · <strong>${f.nbEnAttente} en attente</strong>` : ""}
-        ${f.dernierDocumentLe ? ` · dernier reçu le ${fmtDate(f.dernierDocumentLe)}` : ""}
-      </div>
-      ${
-        f.nbDocuments > 0
-          ? `<details class="fournisseur-documents" ontoggle="if(this.open) chargerDocumentsFournisseur('${f.id}', this.querySelector('.fournisseur-documents-liste'))">
-        <summary>Voir les documents (${f.nbDocuments})</summary>
-        <div class="fournisseur-documents-liste">Chargement…</div>
-      </details>`
-          : ""
-      }
-      <div class="fournisseur-actions fournisseur-actions-ligne">
-        <button type="button" class="ghost" onclick="renommerFournisseur('${f.id}', '${echapper(f.nom).replace(/'/g, "\\'")}')">Renommer</button>
-        ${f.nbFactures === 0 ? `<button type="button" class="ghost" onclick="supprimerFournisseur('${f.id}', this)">Supprimer</button>` : ""}
-      </div>
-    </div>`
-    )
-    .join("");
+  document.getElementById("frn-detail-actions").innerHTML = "";
 }
+
+/** Reutilise exactement le meme panneau de detail que l'ecran "Factures fournisseurs" (ffOuvrirDetail) - jamais de duplication de donnees/presentation. */
+async function frnChargerFactures(fournisseurDetail, periode) {
+  const conteneur = document.getElementById("frn-detail-factures-liste");
+  if (!conteneur) return;
+  conteneur.innerHTML = `<p class="aide-inline">Chargement…</p>`;
+  try {
+    const params = new URLSearchParams({ fournisseurId: fournisseurDetail.id, fournisseurNomExact: fournisseurDetail.nom });
+    if (periode?.dateDebut) params.set("dateDebut", periode.dateDebut);
+    if (periode?.dateFin) params.set("dateFin", periode.dateFin);
+    const res = await fetch(`/api/factures-fournisseurs?${params.toString()}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Chargement impossible.");
+    const resultat = await res.json();
+    conteneur.innerHTML = resultat.factures.length
+      ? `<div class="cab-liste-compacte">${resultat.factures
+          .map(
+            (f) => `
+          <div class="cab-ligne-cliquable cab-liste-compacte-ligne" onclick="frnOuvrirFactureDetail('${f.id}', '${fournisseurDetail.id}')">
+            <span>${f.date ? fmtDate(f.date) : "—"}</span>
+            <span>${echapper(f.numero || f.fichierNom || "Facture")}</span>
+            <span class="num">${f.montantTTC != null ? fmtMontant(f.montantTTC) : "—"}</span>
+            ${ffRenduStatutPoint(f.statut, f.statutDetail)}
+          </div>`
+          )
+          .join("")}</div>`
+      : `<p class="liste-vide">Aucune facture pour cette période.</p>`;
+  } catch (err) {
+    conteneur.innerHTML = `<p class="liste-vide">Erreur : ${echapper(err.message)}</p>`;
+  }
+}
+
+function frnConstruireLigneDocumentAutre(d) {
+  return `
+    <div class="cab-liste-compacte-ligne">
+      <span class="badge badge-palier-neutre">${echapper(LIBELLE_TYPE_DOCUMENT[d.type] || d.type)}</span>
+      <span>${echapper(d.fichierNom || "Document")}</span>
+      ${d.dateReceptionMail ? `<span class="aide-inline">${fmtDate(d.dateReceptionMail)}</span>` : ""}
+      <button type="button" class="ghost bouton-lien" onclick="voirDocument('/api/documents-fournisseurs/${d.id}/document')">Voir</button>
+      <button type="button" class="ghost bouton-lien" onclick="frnMenuDocument('${d.id}', this)">⋮</button>
+    </div>`;
+}
+
+/** Navigue de la fiche fournisseur vers le panneau de detail d'UNE facture, en conservant la periode choisie pour le retour (point 7 de la mission). */
+function frnOuvrirFactureDetail(factureId, fournisseurId) {
+  frnEtat.dernierePeriodeEtat = frnPeriodeSelecteur ? frnPeriodeSelecteur.obtenirEtat() : null;
+  frnFermerDetail();
+  ffOuvrirDetail(factureId, { retourFournisseurId: fournisseurId });
+}
+window.frnOuvrirFactureDetail = frnOuvrirFactureDetail;
+
+// Menu contextuel "⋮" (point 4 de la mission, meme organisation appliquee
+// aux documents non-facture de la fiche fournisseur) : regroupe Supprimer
+// et toute action secondaire deja existante, jamais visible directement
+// dans la liste et jamais declenche par un simple clic repete sur la ligne.
+/**
+ * Menu contextuel generique "⋮" (point 4 de la mission ergonomie) : regroupe
+ * des actions secondaires jamais visibles directement dans une liste et
+ * jamais declenchees par un simple clic repete - un seul bouton ⋮ ouvre le
+ * menu, un clic en dehors le referme. `versLeHaut` : ancre le menu au-dessus
+ * du bouton plutot qu'en dessous (pied de panneau, en bas de l'ecran).
+ */
+function ouvrirMenuContextuel(bouton, itemsHtml, { versLeHaut = false } = {}) {
+  document.querySelectorAll(".cab-menu-contextuel").forEach((m) => m.remove());
+  const menu = document.createElement("div");
+  menu.className = `cab-menu-contextuel${versLeHaut ? " cab-menu-contextuel-haut" : ""}`;
+  menu.innerHTML = itemsHtml;
+  bouton.insertAdjacentElement("afterend", menu);
+  const fermer = (e) => {
+    if (!menu.contains(e.target) && e.target !== bouton) {
+      menu.remove();
+      document.removeEventListener("click", fermer, true);
+    }
+  };
+  document.addEventListener("click", fermer, true);
+  return menu;
+}
+
+function frnMenuDocument(documentId, bouton) {
+  ouvrirMenuContextuel(bouton, `<button type="button" class="cab-menu-item-danger" onclick="frnSupprimerDocument('${documentId}')">${icone("corbeille")} Supprimer</button>`);
+}
+window.frnMenuDocument = frnMenuDocument;
+
+async function frnSupprimerDocument(documentId) {
+  document.querySelectorAll(".cab-menu-contextuel").forEach((m) => m.remove());
+  const dejaEnvoye = frnDetailCourant?.documents.find((d) => d.id === documentId)?.statutDext === "envoye";
+  const bidon = { disabled: false, textContent: "", remove() {} };
+  await supprimerDocumentFournisseur(documentId, bidon, dejaEnvoye);
+  if (frnDetailCourant) frnPanneau.ouvrir(frnDetailCourant.id);
+}
+window.frnSupprimerDocument = frnSupprimerDocument;
+
+/** Renomme puis rafraichit a la fois la fiche ouverte et la liste Fournisseurs - reutilise renommerFournisseur tel quel (meme logique serveur). */
+async function renommerFournisseurEtRafraichir(id, nomActuel) {
+  await renommerFournisseur(id, nomActuel);
+  if (frnDetailCourant && document.getElementById("frn-detail-panneau")?.classList.contains("ouvert")) {
+    frnPanneau.ouvrir(id);
+  }
+}
+
+(function initialiserPanneauDetailFournisseur() {
+  frnPanneau.initialiserFermeture();
+  const panneau = document.getElementById("frn-detail-panneau");
+  if (panneau) {
+    panneau.querySelectorAll(".cab-detail-onglet").forEach((bouton) => {
+      bouton.addEventListener("click", () => frnBasculerOngletDetail(bouton.dataset.detailOnglet));
+    });
+  }
+})();
 
 // --- Relances -----------------------------------------------------------
 
@@ -5760,8 +6101,8 @@ function archv2ConstruireLigneTable(a, { doublon = false } = {}) {
   const { classe, label } = archv2InfosStatut(a, doublon);
   return `
     <tr class="cab-ligne-cliquable" onclick="archv2OuvrirDetail('${a.id}')">
-      <td>${a.dateFacture ? fmtDate(a.dateFacture) : "—"}</td>
-      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(a.fournisseurNom)}">${echapper(initialesFournisseur(a.fournisseurNom))}</span>${echapper(a.fournisseurNom || "Fournisseur non identifié")}</span></td>
+      <td>${renduDateFactureOuACompleter(a.dateFacture)}</td>
+      <td><span class="cab-ligne-fournisseur"><span class="cab-avatar-cercle" style="background:${couleurAvatarFournisseur(a.fournisseurNom)}">${echapper(initialesFournisseur(a.fournisseurNom))}</span>${renduFournisseurOuACompleter(a.fournisseurNom)}</span></td>
       <td>${echapper(a.numero || "—")}</td>
       <td class="num">${a.montantTTC != null ? fmtMontant(a.montantTTC) : "—"}</td>
       <td><span class="cab-statut-point cab-statut-${classe}">${echapper(label)}</span></td>
@@ -5771,11 +6112,11 @@ function archv2ConstruireLigneTable(a, { doublon = false } = {}) {
 function archv2ConstruireCarteLigne(a, { doublon = false } = {}) {
   const { classe, label } = archv2InfosStatut(a, doublon);
   return construireCarteLigne({
-    titre: echapper(a.fournisseurNom || "Fournisseur non identifié"),
+    titre: renduFournisseurOuACompleter(a.fournisseurNom),
     avatarTexte: initialesFournisseur(a.fournisseurNom),
     avatarCouleur: couleurAvatarFournisseur(a.fournisseurNom),
     montant: a.montantTTC != null ? echapper(fmtMontant(a.montantTTC)) : "—",
-    metaGauche: `${a.dateFacture ? echapper(fmtDate(a.dateFacture)) : "—"}${a.numero ? ` · ${echapper(a.numero)}` : ""}`,
+    metaGauche: `${renduDateFactureOuACompleter(a.dateFacture)}${a.numero ? ` · ${echapper(a.numero)}` : ""}`,
     statutHtml: `<span class="cab-statut-point cab-statut-${classe}">${echapper(label)}</span>`,
     onclick: `archv2OuvrirDetail('${a.id}')`,
   });
@@ -5828,8 +6169,8 @@ function archv2RenduDetail(detail) {
   statutSpan.textContent = detail.statutDetail || detail.statut;
 
   const lignes = [
-    ["Fournisseur", echapper(detail.fournisseurNom || "—")],
-    ["Date de facture", echapper(fmtDate(detail.date))],
+    ["Fournisseur", renduFournisseurOuACompleter(detail.fournisseurNom)],
+    ["Date de facture", renduDateFactureOuACompleter(detail.date)],
     ["Montant HT", detail.montantHT != null ? echapper(fmtMontant(detail.montantHT)) : "—"],
   ];
   document.getElementById("archv2-detail-details").innerHTML = `
@@ -5847,23 +6188,38 @@ function archv2RenduDetail(detail) {
     ? `<ul class="rapprochement-historique">${detail.historique.map((h) => `<li>${echapper(fmtDate(h.date))} — ${echapper(h.libelle)}</li>`).join("")}</ul>`
     : `<p class="liste-vide">Aucun historique disponible.</p>`;
 
+  // "Supprimer" (et "Corriger" si applicable) regroupes dans un menu "⋮" -
+  // jamais directement dans la liste principale ni meme dans le pied du
+  // panneau comme bouton a part entiere (point 4 de la mission ergonomie :
+  // bug reel signale - un bouton Supprimer restait affiche au milieu de la
+  // liste en changeant d'onglet, voir basculerOnglet plus haut). "Voir le
+  // document" reste seul bouton principal, toujours directement accessible.
   const actions = document.getElementById("archv2-detail-actions");
-  actions.innerHTML = `<button type="button" class="ghost" onclick="archv2BasculerOngletDetail('document')">${icone("oeil")} Voir le document</button>`;
-  if (detail.statut === "a_corriger") {
-    actions.innerHTML += `<button type="button" id="archv2-detail-btn-corriger">${icone("crayon")} Corriger</button>`;
-  }
-  actions.innerHTML += `<button type="button" class="archive-v2-bouton-supprimer" id="archv2-detail-btn-supprimer">${icone("corbeille")} Supprimer</button>`;
+  actions.innerHTML = `
+    <button type="button" class="ghost" onclick="archv2BasculerOngletDetail('document')">${icone("oeil")} Voir le document</button>
+    <button type="button" class="cab-detail-pied-menu" id="archv2-detail-btn-menu" aria-label="Autres actions" aria-haspopup="true">⋮</button>`;
 
-  const boutonCorriger = document.getElementById("archv2-detail-btn-corriger");
-  if (boutonCorriger) boutonCorriger.addEventListener("click", () => ouvrirCorrectionArchive(detail.sourceId));
-  document.getElementById("archv2-detail-btn-supprimer").addEventListener("click", async (e) => {
-    await supprimerArchiveComptable(detail.sourceId, e.currentTarget);
-    // supprimerArchiveComptable() redemande confirmation elle-meme (confirm()) :
-    // on ne ferme le panneau qu'apres une suppression reellement effectuee
-    // (ligne retiree du cache global), jamais si l'utilisateur a annule.
-    if (!archivesComptablesBrutes.some((a) => a.id === detail.sourceId)) archv2FermerDetail();
+  document.getElementById("archv2-detail-btn-menu").addEventListener("click", (e) => {
+    const items = [
+      detail.statut === "a_corriger" ? `<button type="button" onclick="archv2CorrigerDepuisMenu('${detail.sourceId}')">${icone("crayon")} Corriger</button>` : "",
+      `<button type="button" class="cab-menu-item-danger" id="archv2-menu-item-supprimer">${icone("corbeille")} Supprimer</button>`,
+    ].join("");
+    const menu = ouvrirMenuContextuel(e.currentTarget, items, { versLeHaut: true });
+    menu.querySelector("#archv2-menu-item-supprimer").addEventListener("click", async (ev) => {
+      // supprimerArchiveComptable() redemande confirmation elle-meme (confirm()),
+      // jamais declenchee par le seul clic sur ⋮ : il faut d'abord ouvrir le
+      // menu, puis cliquer explicitement "Supprimer", puis confirmer.
+      await supprimerArchiveComptable(detail.sourceId, ev.currentTarget);
+      if (!archivesComptablesBrutes.some((a) => a.id === detail.sourceId)) archv2FermerDetail();
+    });
   });
 }
+
+function archv2CorrigerDepuisMenu(archiveId) {
+  document.querySelectorAll(".cab-menu-contextuel").forEach((m) => m.remove());
+  if (typeof ouvrirCorrectionArchive === "function") ouvrirCorrectionArchive(archiveId);
+}
+window.archv2CorrigerDepuisMenu = archv2CorrigerDepuisMenu;
 
 function archv2ChargerDocumentDetail() {
   if (!archv2DetailCourant) return;
@@ -6047,6 +6403,10 @@ async function chargerArchivesComptables() {
 // sous-onglets sont internes au panneau Comptabilite, geres separement.
 
 function basculerSousVueComptabilite(nom) {
+  // Meme raisonnement que basculerOnglet ci-dessus : changer de sous-vue
+  // (Mois en cours/Archives/A verifier) sans fermer le panneau de detail
+  // laisserait son calque fixe affiche par-dessus la sous-vue suivante.
+  if (document.getElementById("archv2-detail-panneau")?.classList.contains("ouvert")) archv2FermerDetail();
   document.querySelectorAll(".archive-v2-sousonglet").forEach((b) => {
     const actif = b.dataset.sousvue === nom;
     b.classList.toggle("actif", actif);

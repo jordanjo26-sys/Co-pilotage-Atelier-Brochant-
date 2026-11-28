@@ -1817,8 +1817,53 @@ tr.cab-ligne-cliquable { cursor: pointer; }
 }
 .cab-detail-apercu img { max-width: 100%; max-height: 100%; object-fit: cover; border-radius: 7px; }
 
-.cab-detail-pied { display: flex; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line); flex: none; }
+.cab-detail-pied { position: relative; display: flex; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line); flex: none; }
 .cab-detail-pied button { flex: 1 1 0; }
+/* Bouton "⋮" (actions secondaires, point 4 de la mission ergonomie) : ne
+   doit jamais se partager l'espace a egalite avec le bouton principal. */
+.cab-detail-pied-menu { flex: none !important; width: 44px; font-size: 18px; font-weight: 700; }
+
+/* Actions secondaires regroupees dans un onglet "Informations" (fiche
+   fournisseur) - jamais dans le pied persistant, visible meme en
+   consultant une autre vue (point 4/5 de la mission ergonomie). */
+.cab-detail-actions-secondaires { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.cab-sous-titre { font-size: 13px; font-weight: 700; color: var(--ink-2); margin: 16px 0 8px; }
+
+/* Ligne compacte d'en-tete (point 5 de la mission ergonomie) : statut reel
+   en une ligne, commandes detaillees repliees dans le <details> juste en
+   dessous - jamais supprimees, seulement masquees par defaut. */
+.cab-ligne-compacte { margin: 0; font-size: 13px; color: var(--ink-2); }
+
+.cab-liste-compacte { display: flex; flex-direction: column; gap: 1px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.cab-liste-compacte-ligne {
+  position: relative; display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 13px;
+  background: var(--surface); border-top: 1px solid var(--line);
+}
+.cab-liste-compacte-ligne:first-child { border-top: none; }
+.cab-liste-compacte-ligne.cab-ligne-cliquable { cursor: pointer; }
+.cab-liste-compacte-ligne.cab-ligne-cliquable:active { opacity: 0.7; }
+.cab-liste-compacte-ligne .num { margin-left: auto; font-weight: 700; }
+.cab-liste-compacte-ligne > span:first-child { flex: none; white-space: nowrap; }
+
+/* Menu contextuel "⋮" (point 4 de la mission ergonomie) : actions
+   secondaires d'une ligne, jamais visibles directement dans la liste et
+   jamais declenchees par un simple clic sur la ligne elle-meme. */
+.cab-menu-contextuel {
+  position: absolute; z-index: 45; min-width: 170px; margin-top: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+  display: flex; flex-direction: column; padding: 6px;
+  right: 0;
+}
+/* Pied de panneau, en bas de l'ecran : le menu s'ouvre vers le HAUT plutot
+   que de deborder sous le viewport. */
+.cab-menu-contextuel-haut { margin-top: 0; bottom: 100%; margin-bottom: 4px; top: auto; }
+.cab-menu-contextuel button {
+  all: unset; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 7px;
+  font-size: 13px; color: var(--ink); cursor: pointer;
+}
+.cab-menu-contextuel button:hover, .cab-menu-contextuel button:focus-visible { background: var(--surface-2); }
+.cab-menu-contextuel .cab-menu-item-danger { color: var(--critical); }
 
 /* ---------- Encart suggestion IA ("A verifier" / assistance) ---------- */
 .cab-encart-ia {
