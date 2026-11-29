@@ -4165,7 +4165,12 @@ window.dextenvFermerDetail = dextenvFermerDetail;
 async function encoursCorrigerFournisseur(id, bouton) {
   await corrigerFournisseurDocument(id, bouton);
   await chargerFacturesFournisseurs();
-  if (!document.getElementById("encours-detail-panneau").hidden) encoursPanneau.ouvrir(`document:${id}`);
+  // encoursPanneau.ouvrir() prefixe deja lui-meme l'id en "document:..."
+  // (voir chargerDetail ci-dessous) - un id deja prefixe ici (bug reel
+  // corrige au passage, trouve en testant le meme correctif sur l'ecran
+  // "Envoyees a Dext") aurait fait echouer la reouverture ("Document
+  // introuvable").
+  if (!document.getElementById("encours-detail-panneau").hidden) encoursPanneau.ouvrir(id);
 }
 window.encoursCorrigerFournisseur = encoursCorrigerFournisseur;
 
@@ -4203,9 +4208,14 @@ function encoursRenduDetail(detail) {
 
   const actions = document.getElementById("encours-detail-actions");
   actions.innerHTML = `<button type="button" id="encours-detail-btn-envoyer">✓ Envoyer à Dext</button><button type="button" class="ghost" onclick="encoursBasculerOngletDetail('document')">Voir le document</button>`;
-  if (!detail.fournisseurNom) {
-    actions.innerHTML += `<button type="button" class="ghost bouton-lien" onclick="encoursCorrigerFournisseur('${detail.sourceId}', this)">Corriger le fournisseur</button>`;
-  }
+  // "Corriger le fournisseur" toujours propose, pas seulement quand le nom
+  // est vide : un fournisseur resolu peut etre FAUX (ex. le nom d'une
+  // plateforme d'envoi partagee - "e-Facture PA" - plutot que l'entreprise
+  // reelle citee dans l'objet du mail), cas reel signale par l'utilisateur.
+  actions.insertAdjacentHTML(
+    "beforeend",
+    `<button type="button" class="ghost bouton-lien" onclick="encoursCorrigerFournisseur('${detail.sourceId}', this)">Corriger le fournisseur</button>`
+  );
   document.getElementById("encours-detail-btn-envoyer").addEventListener("click", (e) => envoyerFactureFournisseurVersDext(detail.sourceId, e.currentTarget));
 }
 
@@ -4238,8 +4248,26 @@ function dextenvRenduDetail(detail) {
     ? `<ul class="rapprochement-historique">${detail.historique.map((h) => `<li>${echapper(fmtDate(h.date))} — ${echapper(h.libelle)}</li>`).join("")}</ul>`
     : `<p class="liste-vide">Aucun historique disponible.</p>`;
 
-  document.getElementById("dextenv-detail-actions").innerHTML = `<button type="button" class="ghost" onclick="dextenvBasculerOngletDetail('document')">Voir le document</button>`;
+  // "Corriger le fournisseur" : meme trou que sur "Factures en cours" avant
+  // ce correctif (bouton absent), signale par l'utilisateur sur une facture
+  // deja envoyee a Dext ("e-Facture PA" au lieu de "Leroy Merlin France",
+  // nom de la plateforme d'envoi partagee plutot que l'entreprise reelle).
+  // Toujours propose, jamais seulement quand le nom est vide : un nom
+  // resolu peut etre FAUX, pas seulement absent.
+  document.getElementById("dextenv-detail-actions").innerHTML = `
+    <button type="button" class="ghost" onclick="dextenvBasculerOngletDetail('document')">Voir le document</button>
+    <button type="button" class="ghost bouton-lien" id="dextenv-detail-btn-corriger-fournisseur">Corriger le fournisseur</button>`;
+  document.getElementById("dextenv-detail-btn-corriger-fournisseur").addEventListener("click", (e) => dextenvCorrigerFournisseur(detail.sourceId, e.currentTarget));
 }
+
+async function dextenvCorrigerFournisseur(id, bouton) {
+  await corrigerFournisseurDocument(id, bouton);
+  await chargerFacturesDextEnvoyees();
+  // dextenvPanneau.ouvrir() prefixe deja lui-meme l'id en "document:..."
+  // (voir chargerDetail ci-dessus) - jamais le re-prefixer ici.
+  if (!document.getElementById("dextenv-detail-panneau").hidden) dextenvPanneau.ouvrir(id);
+}
+window.dextenvCorrigerFournisseur = dextenvCorrigerFournisseur;
 
 function dextenvChargerDocumentDetail() {
   if (!dextenvDetailCourant) return;
