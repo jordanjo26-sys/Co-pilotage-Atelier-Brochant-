@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Copilote Brochant — Réception CSV</title>
   <link rel="icon" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=55" />
+  <link rel="stylesheet" href="/styles.css?v=56" />
 </head>
 <body>
   <!-- Coquille V2 (refonte UX/UI, novembre 2026, maquette fournie) : sidebar
@@ -35,6 +35,11 @@
             <svg class="cab-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
           </button>
           <div class="cab-sidebar-sous-liens">
+            <button type="button" class="cab-sidebar-lien onglet" data-onglet="devis">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h3M9 17h3"/></svg>
+              Devis
+              <span class="onglet-badge" data-badge="devis" hidden>0</span>
+            </button>
             <button type="button" class="cab-sidebar-lien onglet" data-onglet="factures">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg>
               Factures
@@ -169,6 +174,100 @@
         <div id="actions-requises"></div>
       </section>
 
+    </div>
+
+    <!-- ===== Devis (module natif devis/facture/planning, Phase 1) ===== -->
+    <div class="onglet-panneau" data-panneau="devis" hidden>
+      <div class="cab-page-entete cab-page-entete-avec-action">
+        <div>
+          <h1>Devis</h1>
+          <p class="aide">Devis natifs, créés directement dans l'app — plus besoin de passer par Synec.</p>
+        </div>
+        <button type="button" class="archive-v2-bouton-principal" id="devis-btn-nouveau">+ Nouveau devis</button>
+      </div>
+
+      <section class="carte">
+        <div class="cab-segments" id="devis-segments" role="tablist" aria-label="Filtrer par statut">
+          <button type="button" class="cab-segment actif" data-statut="" role="tab" aria-selected="true">Tous</button>
+          <button type="button" class="cab-segment" data-statut="brouillon" role="tab" aria-selected="false">Brouillons</button>
+          <button type="button" class="cab-segment" data-statut="envoye" role="tab" aria-selected="false">Envoyés</button>
+          <button type="button" class="cab-segment" data-statut="accepte" role="tab" aria-selected="false">Acceptés</button>
+          <button type="button" class="cab-segment" data-statut="refuse" role="tab" aria-selected="false">Refusés</button>
+        </div>
+
+        <div class="cab-toolbar">
+          <label class="cab-toolbar-recherche">
+            <input type="search" id="devis-recherche" placeholder="Rechercher un client ou un numéro..." />
+          </label>
+          <select id="devis-filtre-societe" title="Société" aria-label="Filtrer par société">
+            <option value="">Toutes les sociétés</option>
+          </select>
+        </div>
+
+        <div class="table-scroll cab-desktop-seul">
+          <table id="devis-table">
+            <thead><tr><th>Numéro</th><th>Client</th><th>Société</th><th>Émis le</th><th>Statut</th><th>Total TTC</th></tr></thead>
+            <tbody id="devis-tbody"></tbody>
+          </table>
+        </div>
+        <div id="devis-cartes" class="cab-cartes-liste"></div>
+        <div id="devis-etat-vide" class="cab-etat" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h6"/></svg>
+          <span class="cab-etat-titre">Aucun devis</span>
+          <span class="cab-etat-texte">Aucun devis ne correspond aux filtres actuels.</span>
+        </div>
+
+        <div class="cab-pagination" id="devis-pagination" hidden>
+          <span id="devis-pagination-info"></span>
+          <div class="cab-pagination-pages" id="devis-pagination-pages"></div>
+        </div>
+      </section>
+
+      <div class="cab-overlay" id="devis-detail-overlay" hidden></div>
+      <aside class="cab-detail-panneau" id="devis-detail-panneau" hidden aria-label="Détail du devis">
+        <div class="cab-detail-entete">
+          <h3 id="devis-detail-titre">—</h3>
+          <span class="cab-statut-point" id="devis-detail-statut"></span>
+          <button type="button" class="cab-detail-fermer" id="devis-detail-fermer" aria-label="Fermer le détail">✕</button>
+        </div>
+        <div class="cab-detail-onglets">
+          <button type="button" class="cab-detail-onglet actif" data-detail-onglet="details">Détails</button>
+          <button type="button" class="cab-detail-onglet" data-detail-onglet="document">Document</button>
+        </div>
+        <div class="cab-detail-corps">
+          <div data-detail-panneau="details" id="devis-detail-details"></div>
+          <div data-detail-panneau="document" id="devis-detail-document" hidden></div>
+        </div>
+        <div class="cab-detail-pied" id="devis-detail-actions"></div>
+      </aside>
+    </div>
+
+    <!-- Modale "Nouveau devis" -->
+    <div id="devis-nouveau-modal" class="archive-v2-modal" hidden>
+      <div class="archive-v2-modal-contenu archive-v2-modal-contenu-formulaire">
+        <button type="button" class="ghost archive-v2-modal-fermer" id="devis-nouveau-fermer" aria-label="Fermer">✕ Fermer</button>
+        <h3>Nouveau devis</h3>
+        <form id="form-devis-creer" class="form-grille">
+          <select id="devis-creer-societe" class="champ-pleine-largeur" required>
+            <option value="">Société...</option>
+          </select>
+          <input type="text" id="devis-creer-client-nom" placeholder="Nom du client" required />
+          <input type="text" id="devis-creer-adresse-chantier" placeholder="Adresse du chantier (optionnel)" />
+          <input type="number" id="devis-creer-validite-jours" placeholder="Validité (jours)" value="30" min="1" />
+          <input type="number" id="devis-creer-acompte" placeholder="Acompte demandé (€)" min="0" step="0.01" />
+          <input type="text" id="devis-creer-heure-arrivee" placeholder="Heure d'arrivée prévue (optionnel)" />
+          <input type="text" id="devis-creer-signataire" placeholder="Signataire (optionnel)" />
+          <textarea id="devis-creer-note-primaire" class="champ-pleine-largeur" placeholder="Note interne (optionnel)" rows="2"></textarea>
+          <textarea id="devis-creer-note-secondaire" class="champ-pleine-largeur" placeholder="Note interne secondaire (optionnel)" rows="2"></textarea>
+
+          <h4 class="champ-pleine-largeur">Lignes</h4>
+          <div id="devis-creer-lignes" class="champ-pleine-largeur"></div>
+          <button type="button" class="ghost champ-pleine-largeur" id="devis-creer-ajouter-ligne">+ Ajouter une ligne</button>
+
+          <button type="submit" class="champ-pleine-largeur">Créer le devis</button>
+        </form>
+        <div id="devis-creer-resultat"></div>
+      </div>
     </div>
 
     <!-- ===== Factures ===== -->
@@ -1284,7 +1383,7 @@
        raison que dans construireVisioClientPageHtml (src/services/visio.ts) -
        jamais "latest", pas de bundler cote front. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.min.js"></script>
-  <script src="/app.js?v=80"></script>
+  <script src="/app.js?v=81"></script>
   <script src="/navigation.js?v=5"></script>
   <script src="/morgane.js?v=4"></script>
 </body>

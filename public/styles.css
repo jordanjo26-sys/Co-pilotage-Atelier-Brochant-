@@ -876,6 +876,24 @@ tr.archive-v2-ligne-groupe-mois td {
 @media (max-width: 480px) {
   .archive-v2-correction-form-ligne { flex-direction: column; }
 }
+/* Lignes dynamiques du formulaire "Nouveau devis" (module natif
+   devis/facture/planning) - meme esprit que .archive-v2-correction-form-ligne
+   ci-dessus, juste avec un bouton de suppression par ligne. */
+.devis-ligne-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.devis-ligne-form input[type="text"] { flex: 2 1 160px; }
+.devis-ligne-form input[type="number"] { flex: 1 1 90px; }
+.devis-ligne-form select { flex: 1 1 90px; }
+.devis-ligne-form button { flex: 0 0 auto; }
+@media (max-width: 480px) {
+  .devis-ligne-form { flex-direction: column; }
+}
 .fournisseur-actions { margin-top: 6px; }
 .fournisseur-actions-ligne { display: flex; gap: 8px; flex-wrap: wrap; }
 .fournisseur-documents { margin-top: 8px; font-size: 12.5px; }

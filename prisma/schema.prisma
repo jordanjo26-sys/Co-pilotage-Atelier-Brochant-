@@ -44,6 +44,7 @@ model Client {
   societeId      String?
   societe        Societe?     @relation(fields: [societeId], references: [id])
   origine        String? // "synec" | "native"
+  devis          Devis[]
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 }
@@ -176,6 +177,7 @@ model Societe {
   actif              Boolean                @default(true)
   clients            Client[]
   factures           Facture[]
+  devis              Devis[]
   compteurs          CompteurNumerotation[]
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
@@ -211,6 +213,55 @@ model Technicien {
   googleCalendarId String?
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+}
+
+// Devis natif (Phase 1 du module) - champs repris de ParametresDevis/
+// LigneDevis de src/services/synecDevis.ts:262-291, deja la saisie
+// habituelle de l'utilisateur dans Synec. `interventionId` (lien optionnel
+// vers une Intervention planifiee) sera ajoute en Phase 3, pas avant - le
+// modele Intervention n'existe pas encore a ce stade du module.
+model Devis {
+  id                    String       @id @default(cuid())
+  numero                String       @unique // "AB-2027-00001", voir src/services/numerotation.ts
+  societeId             String
+  societe               Societe      @relation(fields: [societeId], references: [id])
+  clientId              String?
+  client                Client?      @relation(fields: [clientId], references: [id])
+  clientNom             String // snapshot, meme principe que Facture.clientNom
+  statut                String       @default("brouillon") // brouillon | envoye | accepte | refuse | expire | transforme_en_facture
+  dateEmission          DateTime     @default(now())
+  validiteJours         Int?         @default(30)
+  dateValiditeLimite    DateTime? // dateEmission + validiteJours, calculee par le service a la creation
+  acompteDemandeEuros   Float?
+  heureArrivee          String?
+  signataire            String?
+  noteInternePrimaire   String?
+  noteInterneSecondaire String?
+  adresseChantier       String?
+  // Totaux recalcules par le service a chaque modification des lignes (pas
+  // de trigger SQL), meme principe que les montants denormalises de Facture.
+  montantHT             Float        @default(0)
+  montantTVA            Float        @default(0)
+  montantTTC            Float        @default(0)
+  lignes                LigneDevis[]
+  dateAcceptation       DateTime?
+  dateRefus             DateTime?
+  motifRefus            String?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+}
+
+model LigneDevis {
+  id             String  @id @default(cuid())
+  devisId        String
+  devis          Devis   @relation(fields: [devisId], references: [id], onDelete: Cascade)
+  ordre          Int     @default(0)
+  nom            String
+  description    String?
+  quantite       Float   @default(1)
+  prixUnitaireHT Float
+  tva            String  @default("non_defini") // "20"|"10"|"5.5"|"2.1"|"8.5"|"non_applicable"|"non_defini" (LIBELLES_TVA, synecDevis.ts)
+  totalHT        Float // quantite * prixUnitaireHT, denormalise pour affichage/export rapide
 }
 
 // --- Tresorerie : Stripe & banque (section 5) --------------------------------

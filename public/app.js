@@ -277,7 +277,7 @@ const CLE_ONGLET_ACTIF = "copilote_onglet_actif";
 // Prefixes de tous les panneaux de detail crees via creerPanneauDetail
 // (voir plus bas) - utilise par basculerOnglet ci-dessous pour fermer tout
 // panneau reste ouvert en changeant d'onglet, quel qu'il soit.
-const PREFIXES_PANNEAU_DETAIL = ["mouv", "suivimois", "ff", "encours", "dextenv", "visio", "archv2", "frn"];
+const PREFIXES_PANNEAU_DETAIL = ["mouv", "suivimois", "ff", "encours", "dextenv", "visio", "archv2", "frn", "devis"];
 
 function basculerOnglet(nom) {
   const panneauExiste = document.querySelector(`.onglet-panneau[data-panneau="${nom}"]`);
@@ -7046,6 +7046,375 @@ if (zoneDepotArchiveComptable) {
   });
 }
 
+// --- Module natif devis/facture/planning (Phase 1 : devis) ----------------
+//
+// Remplace progressivement Synec (logiciel externe sans API, voir
+// src/services/synecDevis.ts) : creation de devis directement dans l'app,
+// numerotation legale sequentielle par societe (src/services/numerotation.ts),
+// meme pattern CRUD que Visio (creerPanneauDetail, modale de creation).
+
+const LIBELLES_STATUT_DEVIS = {
+  brouillon: "Brouillon",
+  envoye: "Envoyé",
+  accepte: "Accepté",
+  refuse: "Refusé",
+  expire: "Expiré",
+  transforme_en_facture: "Transformé en facture",
+};
+const TVA_OPTIONS_DEVIS = [
+  ["20", "20%"],
+  ["10", "10%"],
+  ["5.5", "5,5%"],
+  ["2.1", "2,1%"],
+  ["8.5", "8,5%"],
+  ["non_applicable", "Non applicable"],
+  ["non_defini", "Non défini"],
+];
+
+const devisEtat = { page: 1, parPage: 25, statut: "", recherche: "", societeId: "", detailId: null };
+let devisDetailCourant = null;
+let devisSocietes = [];
+
+function devisRenduStatutPoint(statut) {
+  return `<span class="cab-statut-point cab-statut-${statut}">${echapper(LIBELLES_STATUT_DEVIS[statut] || statut)}</span>`;
+}
+function fmtMontantDevis(n) {
+  return `${Number(n).toFixed(2).replace(".", ",")} €`;
+}
+
+async function chargerSocietesDevis() {
+  const selectFiltre = document.getElementById("devis-filtre-societe");
+  const selectCreation = document.getElementById("devis-creer-societe");
+  if (!selectFiltre && !selectCreation) return;
+  const res = await fetch("/api/societes");
+  devisSocietes = await res.json();
+  if (selectFiltre) {
+    selectFiltre.innerHTML =
+      `<option value="">Toutes les sociétés</option>` + devisSocietes.map((s) => `<option value="${s.id}">${echapper(s.nom)}</option>`).join("");
+  }
+  if (selectCreation) {
+    selectCreation.innerHTML = `<option value="">Société...</option>` + devisSocietes.map((s) => `<option value="${s.id}">${echapper(s.nom)}</option>`).join("");
+  }
+}
+
+async function chargerDevis() {
+  if (!document.getElementById("devis-tbody")) return;
+  const params = new URLSearchParams();
+  if (devisEtat.statut) params.set("statut", devisEtat.statut);
+  if (devisEtat.recherche) params.set("recherche", devisEtat.recherche);
+  if (devisEtat.societeId) params.set("societeId", devisEtat.societeId);
+  params.set("page", String(devisEtat.page));
+  params.set("parPage", String(devisEtat.parPage));
+
+  const res = await fetch(`/api/devis?${params.toString()}`);
+  const resultat = await res.json();
+
+  const tbody = document.getElementById("devis-tbody");
+  const cartes = document.getElementById("devis-cartes");
+  const etatVide = document.getElementById("devis-etat-vide");
+  if (resultat.devis.length === 0) {
+    tbody.innerHTML = "";
+    cartes.innerHTML = "";
+    etatVide.hidden = false;
+  } else {
+    etatVide.hidden = true;
+    tbody.innerHTML = resultat.devis
+      .map(
+        (d) => `
+      <tr class="cab-ligne-cliquable${devisEtat.detailId === d.id ? " cab-ligne-selectionnee" : ""}" onclick="devisOuvrirDetail('${d.id}')">
+        <td>${echapper(d.numero)}</td>
+        <td>${echapper(d.clientNom)}</td>
+        <td>${echapper(d.societe?.nom || "—")}</td>
+        <td>${fmtDate(d.dateEmission)}</td>
+        <td>${devisRenduStatutPoint(d.statut)}</td>
+        <td>${fmtMontantDevis(d.montantTTC)}</td>
+      </tr>`
+      )
+      .join("");
+    cartes.innerHTML = resultat.devis
+      .map((d) =>
+        construireCarteLigne({
+          titre: echapper(d.numero),
+          montant: fmtMontantDevis(d.montantTTC),
+          metaGauche: echapper(d.clientNom),
+          statutHtml: devisRenduStatutPoint(d.statut),
+          onclick: `devisOuvrirDetail('${d.id}')`,
+        })
+      )
+      .join("");
+  }
+
+  const pagination = document.getElementById("devis-pagination");
+  const nbPages = Math.max(1, Math.ceil(resultat.total / resultat.parPage));
+  if (resultat.total === 0) {
+    pagination.hidden = true;
+  } else {
+    pagination.hidden = false;
+    const debut = (resultat.page - 1) * resultat.parPage + 1;
+    const fin = Math.min(resultat.page * resultat.parPage, resultat.total);
+    document.getElementById("devis-pagination-info").textContent = `${debut}–${fin} sur ${resultat.total}`;
+    const pagesHtml = [];
+    pagesHtml.push(`<button type="button" ${resultat.page <= 1 ? "disabled" : ""} onclick="devisChangerPage(${resultat.page - 1})">‹</button>`);
+    for (let p = 1; p <= nbPages; p++) {
+      pagesHtml.push(`<button type="button" class="${p === resultat.page ? "actif" : ""}" onclick="devisChangerPage(${p})">${p}</button>`);
+    }
+    pagesHtml.push(`<button type="button" ${resultat.page >= nbPages ? "disabled" : ""} onclick="devisChangerPage(${resultat.page + 1})">›</button>`);
+    document.getElementById("devis-pagination-pages").innerHTML = pagesHtml.join("");
+  }
+}
+window.devisChangerPage = (page) => {
+  devisEtat.page = page;
+  chargerDevis();
+};
+
+function devisCreerLigneHtml() {
+  return `
+    <div class="devis-ligne-form">
+      <input type="text" class="devis-ligne-nom" placeholder="Désignation" required />
+      <input type="text" class="devis-ligne-description" placeholder="Description (optionnel)" />
+      <input type="number" class="devis-ligne-quantite" placeholder="Qté" value="1" min="0" step="0.01" />
+      <input type="number" class="devis-ligne-prix" placeholder="Prix U. HT" min="0" step="0.01" required />
+      <select class="devis-ligne-tva">${TVA_OPTIONS_DEVIS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <button type="button" class="ghost" onclick="this.closest('.devis-ligne-form').remove()">✕</button>
+    </div>`;
+}
+
+function devisInitialiserControles() {
+  const segments = document.getElementById("devis-segments");
+  if (segments && !segments.dataset.initialise) {
+    segments.querySelectorAll(".cab-segment").forEach((bouton) => {
+      bouton.addEventListener("click", () => {
+        segments.querySelectorAll(".cab-segment").forEach((b) => {
+          b.classList.toggle("actif", b === bouton);
+          b.setAttribute("aria-selected", b === bouton ? "true" : "false");
+        });
+        devisEtat.statut = bouton.dataset.statut;
+        devisEtat.page = 1;
+        chargerDevis();
+      });
+    });
+    segments.dataset.initialise = "1";
+  }
+
+  const recherche = document.getElementById("devis-recherche");
+  if (recherche && !recherche.dataset.initialise) {
+    let minuteur;
+    recherche.addEventListener("input", () => {
+      clearTimeout(minuteur);
+      minuteur = setTimeout(() => {
+        devisEtat.recherche = recherche.value.trim();
+        devisEtat.page = 1;
+        chargerDevis();
+      }, 300);
+    });
+    recherche.dataset.initialise = "1";
+  }
+
+  const filtreSociete = document.getElementById("devis-filtre-societe");
+  if (filtreSociete && !filtreSociete.dataset.initialise) {
+    filtreSociete.addEventListener("change", () => {
+      devisEtat.societeId = filtreSociete.value;
+      devisEtat.page = 1;
+      chargerDevis();
+    });
+    filtreSociete.dataset.initialise = "1";
+  }
+
+  devisPanneau.initialiserFermeture();
+  const panneauDevis = document.getElementById("devis-detail-panneau");
+  if (panneauDevis) {
+    panneauDevis.querySelectorAll(".cab-detail-onglet").forEach((bouton) => {
+      if (bouton.dataset.initialise) return;
+      bouton.addEventListener("click", () => devisPanneau.basculerOnglet(bouton.dataset.detailOnglet));
+      bouton.dataset.initialise = "1";
+    });
+  }
+
+  const btnNouveau = document.getElementById("devis-btn-nouveau");
+  if (btnNouveau && !btnNouveau.dataset.initialise) {
+    btnNouveau.addEventListener("click", () => {
+      const lignesConteneur = document.getElementById("devis-creer-lignes");
+      lignesConteneur.innerHTML = devisCreerLigneHtml();
+      document.getElementById("devis-creer-resultat").innerHTML = "";
+      document.getElementById("devis-nouveau-modal").hidden = false;
+    });
+    btnNouveau.dataset.initialise = "1";
+  }
+  document.getElementById("devis-nouveau-fermer")?.addEventListener("click", () => {
+    document.getElementById("devis-nouveau-modal").hidden = true;
+  });
+  document.getElementById("devis-creer-ajouter-ligne")?.addEventListener("click", () => {
+    document.getElementById("devis-creer-lignes").insertAdjacentHTML("beforeend", devisCreerLigneHtml());
+  });
+
+  const formCreer = document.getElementById("form-devis-creer");
+  if (formCreer && !formCreer.dataset.initialise) {
+    formCreer.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const resultatDiv = document.getElementById("devis-creer-resultat");
+      const lignes = Array.from(document.querySelectorAll("#devis-creer-lignes .devis-ligne-form")).map((ligne) => ({
+        nom: ligne.querySelector(".devis-ligne-nom").value,
+        description: ligne.querySelector(".devis-ligne-description").value || undefined,
+        quantite: Number(ligne.querySelector(".devis-ligne-quantite").value) || 1,
+        prixUnitaireHT: Number(ligne.querySelector(".devis-ligne-prix").value),
+        tva: ligne.querySelector(".devis-ligne-tva").value,
+      }));
+      const corps = {
+        societeId: document.getElementById("devis-creer-societe").value,
+        clientNom: document.getElementById("devis-creer-client-nom").value,
+        adresseChantier: document.getElementById("devis-creer-adresse-chantier").value || undefined,
+        validiteJours: Number(document.getElementById("devis-creer-validite-jours").value) || 30,
+        acompteDemandeEuros: document.getElementById("devis-creer-acompte").value ? Number(document.getElementById("devis-creer-acompte").value) : undefined,
+        heureArrivee: document.getElementById("devis-creer-heure-arrivee").value || undefined,
+        signataire: document.getElementById("devis-creer-signataire").value || undefined,
+        noteInternePrimaire: document.getElementById("devis-creer-note-primaire").value || undefined,
+        noteInterneSecondaire: document.getElementById("devis-creer-note-secondaire").value || undefined,
+        lignes,
+      };
+      try {
+        const res = await fetch("/api/devis", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(corps),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Création impossible.");
+        formCreer.reset();
+        document.getElementById("devis-nouveau-modal").hidden = true;
+        devisEtat.page = 1;
+        await chargerDevis();
+      } catch (err) {
+        resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> ${echapper(err.message)}`;
+      }
+    });
+    formCreer.dataset.initialise = "1";
+  }
+}
+
+// --- Devis : fiche détail (panneau latéral, comme Visio) -------------------
+
+const devisPanneau = creerPanneauDetail("devis", {
+  chargerDetail: async (id) => {
+    const res = await fetch(`/api/devis/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Devis introuvable.");
+    const detail = await res.json();
+    devisDetailCourant = detail;
+    return detail;
+  },
+  rendu: (detail) => devisRenduDetail(detail),
+  chargerDocument: () => devisChargerDocumentDetail(),
+});
+
+function devisBasculerOngletDetail(nom) {
+  devisPanneau.basculerOnglet(nom);
+}
+window.devisBasculerOngletDetail = devisBasculerOngletDetail;
+
+function devisOuvrirDetail(id) {
+  devisEtat.detailId = id;
+  devisPanneau.ouvrir(id);
+}
+window.devisOuvrirDetail = devisOuvrirDetail;
+
+function devisFermerDetail() {
+  devisEtat.detailId = null;
+  devisDetailCourant = null;
+  devisPanneau.fermer();
+}
+window.devisFermerDetail = devisFermerDetail;
+
+function devisRenduDetail(detail) {
+  document.getElementById("devis-detail-titre").textContent = detail.numero;
+  const statutSpan = document.getElementById("devis-detail-statut");
+  statutSpan.className = `cab-statut-point cab-statut-${detail.statut}`;
+  statutSpan.textContent = LIBELLES_STATUT_DEVIS[detail.statut] || detail.statut;
+
+  const lignesHtml = detail.lignes
+    .map(
+      (l) => `
+      <tr>
+        <td>${echapper(l.nom)}${l.description ? `<br><span class="aide-inline">${echapper(l.description)}</span>` : ""}</td>
+        <td>${l.quantite}</td>
+        <td>${fmtMontantDevis(l.prixUnitaireHT)}</td>
+        <td>${fmtMontantDevis(l.totalHT)}</td>
+      </tr>`
+    )
+    .join("");
+
+  const lignesInfo = [
+    ["Société", echapper(detail.societe?.nom || "—")],
+    ["Client", echapper(detail.clientNom)],
+    ["Émis le", echapper(fmtDate(detail.dateEmission))],
+    ["Valide jusqu'au", echapper(detail.dateValiditeLimite ? fmtDate(detail.dateValiditeLimite) : "—")],
+  ];
+  if (detail.adresseChantier) lignesInfo.push(["Adresse chantier", echapper(detail.adresseChantier)]);
+  if (detail.acompteDemandeEuros) lignesInfo.push(["Acompte demandé", fmtMontantDevis(detail.acompteDemandeEuros)]);
+  if (detail.motifRefus) lignesInfo.push(["Motif du refus", echapper(detail.motifRefus)]);
+
+  document.getElementById("devis-detail-details").innerHTML = `
+    ${lignesInfo.map(([label, valeur]) => `<div class="cab-detail-ligne"><span>${label}</span><span>${valeur}</span></div>`).join("")}
+    <h3 style="margin-top:16px">Lignes</h3>
+    <div class="table-scroll"><table><thead><tr><th>Désignation</th><th>Qté</th><th>Prix U. HT</th><th>Total HT</th></tr></thead><tbody>${lignesHtml}</tbody></table></div>
+    <div class="cab-detail-ligne" style="margin-top:8px"><span>Total HT</span><span>${fmtMontantDevis(detail.montantHT)}</span></div>
+    <div class="cab-detail-ligne"><span>TVA</span><span>${fmtMontantDevis(detail.montantTVA)}</span></div>
+    <div class="cab-detail-ligne"><span><strong>Total TTC</strong></span><span><strong>${fmtMontantDevis(detail.montantTTC)}</strong></span></div>`;
+
+  const actions = document.getElementById("devis-detail-actions");
+  const boutons = [`<button type="button" class="ghost" onclick="devisBasculerOngletDetail('document')">Voir le document</button>`];
+  if (detail.statut === "brouillon") {
+    boutons.push(`<button type="button" onclick="devisChangerStatut('${detail.id}', 'envoye', this)">Envoyer</button>`);
+    boutons.push(`<button type="button" class="ghost" onclick="devisSupprimer('${detail.id}', this)">Supprimer</button>`);
+  } else if (detail.statut === "envoye") {
+    boutons.push(`<button type="button" onclick="devisChangerStatut('${detail.id}', 'accepte', this)">Marquer accepté</button>`);
+    boutons.push(`<button type="button" class="ghost" onclick="devisRefuser('${detail.id}', this)">Marquer refusé</button>`);
+  }
+  actions.innerHTML = boutons.join("");
+}
+
+function devisChargerDocumentDetail() {
+  if (!devisDetailCourant) return;
+  const conteneur = document.getElementById("devis-detail-document");
+  afficherPdfDansConteneur(conteneur, `/api/devis/${devisDetailCourant.id}/pdf`, `${devisDetailCourant.numero}.pdf`);
+}
+
+async function devisChangerStatut(id, statut, bouton, motifRefus) {
+  if (bouton) bouton.disabled = true;
+  try {
+    const res = await fetch(`/api/devis/${id}/statut`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ statut, motifRefus }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Changement de statut impossible.");
+    devisPanneau.ouvrir(id);
+    await chargerDevis();
+  } catch (err) {
+    if (bouton) bouton.disabled = false;
+    alert(err.message);
+  }
+}
+window.devisChangerStatut = devisChangerStatut;
+
+function devisRefuser(id, bouton) {
+  const motifRefus = prompt("Motif du refus (optionnel) :") || undefined;
+  devisChangerStatut(id, "refuse", bouton, motifRefus);
+}
+window.devisRefuser = devisRefuser;
+
+async function devisSupprimer(id, bouton) {
+  if (!confirm("Supprimer ce devis (brouillon) ? Cette action est définitive.")) return;
+  if (bouton) { bouton.disabled = true; bouton.textContent = "Suppression…"; }
+  try {
+    const res = await fetch(`/api/devis/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Suppression impossible.");
+    devisFermerDetail();
+    await chargerDevis();
+  } catch (err) {
+    if (bouton) { bouton.disabled = false; bouton.textContent = "Supprimer"; }
+    alert(err.message);
+  }
+}
+window.devisSupprimer = devisSupprimer;
+
 // Force un nouveau calcul de mise en page/peinture sur tout le document -
 // tentative supplementaire contre le "fondu" assombri persistant signale
 // par l'utilisateur sur Accueil et Factures fournisseurs : rien dans le
@@ -7068,6 +7437,7 @@ function forcerNouveauCalqueAffichage() {
 async function rafraichirTout() {
   ffInitialiserControles();
   visioInitialiserControles();
+  devisInitialiserControles();
   trInitialiserSynthesePeriode();
   mouvInitialiserPeriode();
   mouvPanneau.initialiserFermeture();
@@ -7077,7 +7447,7 @@ async function rafraichirTout() {
   initialiserSousNav("factures");
   initialiserSousNav("tresorerie");
   initialiserSousNav("marketing");
-  await Promise.all([chargerCockpit(), chargerGraphiqueCa(), chargerImports(), chargerMouvementsBancaires(), chargerTresorerieSynthese(), chargerFacturesImpayees(), chargerStatutGmail(), chargerStatutStripe(), chargerStatutSynec(), chargerStatutOvh(), chargerCentreSynchronisation(), chargerStatutGoogleAds(), chargerPropositionsAds(), chargerStatutReseauxSociaux(), chargerPropositionsReseauxSociaux(), chargerStatutGoogleBusiness(), chargerPropositionsPagesJaunes(), chargerAnomalies(), chargerRelances(), chargerFacturesFournisseurs(), chargerFacturesDextEnvoyees(), chargerFacturesFournisseursUnifiees(), chargerFournisseurs(), chargerDepensesFournisseurs(), chargerDecisions(), chargerJournal(), chargerActivitesRealisations(), chargerPhotosRealisations(), chargerSessionsVisio(), chargerArchivesComptables(), chargerArchivesMoisCourant(), chargerArchivesAnnees(), chargerArchivesAVerifier(), chargerSuiviMensuel()]);
+  await Promise.all([chargerCockpit(), chargerGraphiqueCa(), chargerImports(), chargerMouvementsBancaires(), chargerTresorerieSynthese(), chargerFacturesImpayees(), chargerStatutGmail(), chargerStatutStripe(), chargerStatutSynec(), chargerStatutOvh(), chargerCentreSynchronisation(), chargerStatutGoogleAds(), chargerPropositionsAds(), chargerStatutReseauxSociaux(), chargerPropositionsReseauxSociaux(), chargerStatutGoogleBusiness(), chargerPropositionsPagesJaunes(), chargerAnomalies(), chargerRelances(), chargerFacturesFournisseurs(), chargerFacturesDextEnvoyees(), chargerFacturesFournisseursUnifiees(), chargerFournisseurs(), chargerDepensesFournisseurs(), chargerDecisions(), chargerJournal(), chargerActivitesRealisations(), chargerPhotosRealisations(), chargerSessionsVisio(), chargerSocietesDevis(), chargerDevis(), chargerArchivesComptables(), chargerArchivesMoisCourant(), chargerArchivesAnnees(), chargerArchivesAVerifier(), chargerSuiviMensuel()]);
   requestAnimationFrame(forcerNouveauCalqueAffichage);
 }
 

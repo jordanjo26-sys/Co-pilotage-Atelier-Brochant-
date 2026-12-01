@@ -2,6 +2,17 @@ import { Router, Request } from "express";
 import multer from "multer";
 import { PrismaClient } from "@prisma/client";
 import { receiveCsv } from "../services/importService";
+import {
+  creerDevis,
+  modifierDevis,
+  changerStatutDevis,
+  listerDevis,
+  obtenirDevis,
+  supprimerDevis,
+  genererPdfDevis,
+  DevisValidationError,
+  DevisTransitionError,
+} from "../services/devis";
 import { logEvenement } from "../services/journalService";
 import { getDashboardSummary, getCaSerieTemporelle, getImpayesSerieTemporelle, GranulariteCa } from "../services/dashboardService";
 import {
@@ -1818,6 +1829,103 @@ export function buildRouter(prisma: PrismaClient): Router {
       res.send(pdf);
     } catch (err) {
       if (err instanceof VisioError) return res.status(404).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
+  });
+
+  // --- Module natif devis/facture/planning : societes --------------------
+  // Liste figee (2 lignes) pour peupler le selecteur de societe du
+  // frontend - voir prisma/schema.prisma, modele Societe, et
+  // scripts/seed-societes.ts pour leur creation initiale.
+  router.get("/societes", async (_req, res) => {
+    const societes = await prisma.societe.findMany({ where: { actif: true }, orderBy: { nom: "asc" } });
+    res.json(societes);
+  });
+
+  router.patch("/societes/:id", async (req, res) => {
+    const champsModifiables = ["siret", "tvaIntracom", "adresse", "codePostal", "ville", "email", "telephone", "mentionsLegalesPdf"] as const;
+    const data: Record<string, string | null> = {};
+    for (const champ of champsModifiables) {
+      if (typeof req.body?.[champ] === "string" || req.body?.[champ] === null) data[champ] = req.body[champ];
+    }
+    try {
+      const societe = await prisma.societe.update({ where: { id: req.params.id }, data });
+      res.json(societe);
+    } catch {
+      res.status(404).json({ erreur: "Societe introuvable." });
+    }
+  });
+
+  // --- Module natif devis/facture/planning : devis (Phase 1) -------------
+  router.post("/devis", async (req, res) => {
+    try {
+      const devis = await creerDevis(prisma, req.body);
+      res.status(201).json(devis);
+    } catch (err) {
+      if (err instanceof DevisValidationError) return res.status(400).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
+  });
+
+  router.get("/devis", async (req, res) => {
+    const resultat = await listerDevis(prisma, {
+      societeId: typeof req.query.societeId === "string" ? req.query.societeId : undefined,
+      statut: typeof req.query.statut === "string" ? req.query.statut : undefined,
+      recherche: typeof req.query.recherche === "string" ? req.query.recherche : undefined,
+      page: req.query.page ? Number(req.query.page) : undefined,
+      parPage: req.query.parPage ? Number(req.query.parPage) : undefined,
+    });
+    res.json(resultat);
+  });
+
+  router.get("/devis/:id", async (req, res) => {
+    const devis = await obtenirDevis(prisma, req.params.id);
+    if (!devis) return res.status(404).json({ erreur: "Devis introuvable." });
+    res.json(devis);
+  });
+
+  router.patch("/devis/:id", async (req, res) => {
+    try {
+      const devis = await modifierDevis(prisma, req.params.id, req.body);
+      res.json(devis);
+    } catch (err) {
+      if (err instanceof DevisValidationError) return res.status(400).json({ erreur: err.message });
+      if (err instanceof DevisTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(404).json({ erreur: "Devis introuvable." });
+    }
+  });
+
+  router.post("/devis/:id/statut", async (req, res) => {
+    const statut = typeof req.body?.statut === "string" ? req.body.statut : "";
+    const motifRefus = typeof req.body?.motifRefus === "string" ? req.body.motifRefus : undefined;
+    try {
+      const devis = await changerStatutDevis(prisma, req.params.id, statut, motifRefus);
+      res.json(devis);
+    } catch (err) {
+      if (err instanceof DevisValidationError) return res.status(404).json({ erreur: err.message });
+      if (err instanceof DevisTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
+  });
+
+  router.delete("/devis/:id", async (req, res) => {
+    try {
+      await supprimerDevis(prisma, req.params.id);
+      res.status(204).end();
+    } catch (err) {
+      if (err instanceof DevisTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(404).json({ erreur: "Devis introuvable." });
+    }
+  });
+
+  router.get("/devis/:id/pdf", async (req, res) => {
+    try {
+      const pdf = await genererPdfDevis(prisma, req.params.id);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="devis-${req.params.id}.pdf"`);
+      res.send(pdf);
+    } catch (err) {
+      if (err instanceof DevisValidationError) return res.status(404).json({ erreur: err.message });
       res.status(500).json({ erreur: (err as Error).message });
     }
   });
