@@ -13,6 +13,15 @@ import {
   DevisValidationError,
   DevisTransitionError,
 } from "../services/devis";
+import {
+  creerFactureNative,
+  transformerDevisEnFacture,
+  modifierFactureNative,
+  enregistrerEncaissementFacture,
+  genererPdfFactureNative,
+  FactureNativeValidationError,
+  FactureNativeTransitionError,
+} from "../services/facturesNatives";
 import { logEvenement } from "../services/journalService";
 import { getDashboardSummary, getCaSerieTemporelle, getImpayesSerieTemporelle, GranulariteCa } from "../services/dashboardService";
 import {
@@ -181,6 +190,81 @@ export function buildRouter(prisma: PrismaClient): Router {
       take: 500,
     });
     res.json(factures);
+  });
+
+  // Detail d'une facture, native ou Synec (lignes natives seulement si
+  // origine="native" ; encaissements/relances toujours presents dans les
+  // deux cas - voir le module natif devis/facture/planning, Phase 2).
+  router.get("/factures/:id", async (req, res) => {
+    const facture = await prisma.facture.findUnique({
+      where: { id: req.params.id },
+      include: {
+        lignes: { orderBy: { ordre: "asc" } },
+        societe: true,
+        client: true,
+        encaissements: { orderBy: { date: "asc" } },
+        relances: { orderBy: { createdAt: "asc" } },
+      },
+    });
+    if (!facture) return res.status(404).json({ erreur: "Facture introuvable." });
+    res.json(facture);
+  });
+
+  router.post("/factures-natives", async (req, res) => {
+    try {
+      const facture = await creerFactureNative(prisma, req.body);
+      res.status(201).json(facture);
+    } catch (err) {
+      if (err instanceof FactureNativeValidationError) return res.status(400).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
+  });
+
+  router.patch("/factures/:id", async (req, res) => {
+    try {
+      const facture = await modifierFactureNative(prisma, req.params.id, req.body);
+      res.json(facture);
+    } catch (err) {
+      if (err instanceof FactureNativeValidationError) return res.status(400).json({ erreur: err.message });
+      if (err instanceof FactureNativeTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(404).json({ erreur: "Facture introuvable." });
+    }
+  });
+
+  router.post("/factures/:id/encaissements", async (req, res) => {
+    try {
+      const facture = await enregistrerEncaissementFacture(prisma, req.params.id, req.body);
+      res.status(201).json(facture);
+    } catch (err) {
+      if (err instanceof FactureNativeValidationError) return res.status(400).json({ erreur: err.message });
+      if (err instanceof FactureNativeTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(404).json({ erreur: "Facture introuvable." });
+    }
+  });
+
+  router.get("/factures/:id/pdf", async (req, res) => {
+    try {
+      const pdf = await genererPdfFactureNative(prisma, req.params.id);
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `inline; filename="facture-${req.params.id}.pdf"`);
+      res.send(pdf);
+    } catch (err) {
+      if (err instanceof FactureNativeValidationError) return res.status(404).json({ erreur: err.message });
+      if (err instanceof FactureNativeTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
+  });
+
+  router.post("/devis/:id/transformer-en-facture", async (req, res) => {
+    const joursEcheance = req.body?.joursEcheance ? Number(req.body.joursEcheance) : undefined;
+    try {
+      const facture = await transformerDevisEnFacture(prisma, req.params.id, joursEcheance);
+      res.status(201).json(facture);
+    } catch (err) {
+      if (err instanceof FactureNativeValidationError) return res.status(404).json({ erreur: err.message });
+      if (err instanceof FactureNativeTransitionError) return res.status(409).json({ erreur: err.message });
+      res.status(500).json({ erreur: (err as Error).message });
+    }
   });
 
   // Consultation des encaissements (detail ligne a ligne des reglements

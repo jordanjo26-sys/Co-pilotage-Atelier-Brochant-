@@ -427,6 +427,9 @@
           <h2>Factures impayées</h2>
           <div id="resume-factures-impayees" class="grille-cockpit-compacte"></div>
         </div>
+        <div class="ligne-boutons" style="margin-bottom:10px">
+          <button type="button" class="archive-v2-bouton-principal" id="tf-btn-nouvelle">+ Nouvelle facture</button>
+        </div>
         <div class="cab-repli-mobile">
           <button type="button" class="cab-repli-mobile-bouton" id="impayes-repli-bouton" aria-expanded="false" aria-controls="impayes-repli-corps">
             Graphique et filtres détaillés
@@ -470,6 +473,68 @@
         <p class="aide">Factures ayant atteint un nouveau palier de retard (rappel, relance, mise en demeure). L'envoi reste toujours un geste volontaire, facture par facture — rien n'est envoyé automatiquement.</p>
         <div id="liste-relances"></div>
       </section>
+      </div>
+
+      <div class="cab-overlay" id="tf-detail-overlay" hidden></div>
+      <aside class="cab-detail-panneau" id="tf-detail-panneau" hidden aria-label="Détail de la facture">
+        <div class="cab-detail-entete">
+          <h3 id="tf-detail-titre">—</h3>
+          <span class="cab-statut-point" id="tf-detail-statut"></span>
+          <button type="button" class="cab-detail-fermer" id="tf-detail-fermer" aria-label="Fermer le détail">✕</button>
+        </div>
+        <div class="cab-detail-onglets">
+          <button type="button" class="cab-detail-onglet actif" data-detail-onglet="details">Détails</button>
+          <button type="button" class="cab-detail-onglet" data-detail-onglet="document">Document</button>
+        </div>
+        <div class="cab-detail-corps">
+          <div data-detail-panneau="details" id="tf-detail-details"></div>
+          <div data-detail-panneau="document" id="tf-detail-document" hidden></div>
+        </div>
+        <div class="cab-detail-pied" id="tf-detail-actions"></div>
+      </aside>
+    </div>
+
+    <!-- Modale "Nouvelle facture" (facture native directe, sans devis prealable) -->
+    <div id="tf-nouvelle-modal" class="archive-v2-modal" hidden>
+      <div class="archive-v2-modal-contenu archive-v2-modal-contenu-formulaire">
+        <button type="button" class="ghost archive-v2-modal-fermer" id="tf-nouvelle-fermer" aria-label="Fermer">✕ Fermer</button>
+        <h3>Nouvelle facture</h3>
+        <form id="form-tf-creer" class="form-grille">
+          <select id="tf-creer-societe" class="champ-pleine-largeur" required>
+            <option value="">Société...</option>
+          </select>
+          <input type="text" id="tf-creer-client-nom" placeholder="Nom du client" required />
+          <input type="number" id="tf-creer-jours-echeance" placeholder="Échéance (jours)" value="30" min="1" />
+
+          <h4 class="champ-pleine-largeur">Lignes</h4>
+          <div id="tf-creer-lignes" class="champ-pleine-largeur"></div>
+          <button type="button" class="ghost champ-pleine-largeur" id="tf-creer-ajouter-ligne">+ Ajouter une ligne</button>
+
+          <button type="submit" class="champ-pleine-largeur">Créer la facture</button>
+        </form>
+        <div id="tf-creer-resultat"></div>
+      </div>
+    </div>
+
+    <!-- Modale "Enregistrer un encaissement" (facture native) -->
+    <div id="tf-encaissement-modal" class="archive-v2-modal" hidden>
+      <div class="archive-v2-modal-contenu archive-v2-modal-contenu-formulaire">
+        <button type="button" class="ghost archive-v2-modal-fermer" id="tf-encaissement-fermer" aria-label="Fermer">✕ Fermer</button>
+        <h3>Enregistrer un encaissement</h3>
+        <form id="form-tf-encaissement" class="form-grille">
+          <input type="number" id="tf-encaissement-montant" placeholder="Montant (€)" min="0.01" step="0.01" required />
+          <select id="tf-encaissement-mode" required>
+            <option value="virement">Virement</option>
+            <option value="cheque">Chèque</option>
+            <option value="especes">Espèces</option>
+            <option value="carte">Carte</option>
+            <option value="autre">Autre</option>
+          </select>
+          <input type="date" id="tf-encaissement-date" class="champ-pleine-largeur" />
+          <input type="text" id="tf-encaissement-note" class="champ-pleine-largeur" placeholder="Note (optionnel)" />
+          <button type="submit" class="champ-pleine-largeur">Enregistrer</button>
+        </form>
+        <div id="tf-encaissement-resultat"></div>
       </div>
     </div>
 
@@ -1383,7 +1448,7 @@
        raison que dans construireVisioClientPageHtml (src/services/visio.ts) -
        jamais "latest", pas de bundler cote front. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.min.js"></script>
-  <script src="/app.js?v=81"></script>
+  <script src="/app.js?v=82"></script>
   <script src="/navigation.js?v=5"></script>
   <script src="/morgane.js?v=4"></script>
 </body>

@@ -99,11 +99,30 @@ model Facture {
   societeId          String?
   societe            Societe?       @relation(fields: [societeId], references: [id])
   origine            String? // "synec" | "native"
+  // Lien optionnel vers le devis d'origine (Phase 2 : transformerDevisEnFacture),
+  // jamais renseigne pour une facture Synec.
+  devisId            String?        @unique
+  devis              Devis?         @relation(fields: [devisId], references: [id])
+  lignes             LigneFacture[]
   paiements          Paiement[]
   relances           Relance[]
   encaissements      Encaissement[]
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
+}
+
+// Meme forme que LigneDevis - voir ce modele pour le detail des champs.
+model LigneFacture {
+  id             String  @id @default(cuid())
+  factureId      String
+  facture        Facture @relation(fields: [factureId], references: [id], onDelete: Cascade)
+  ordre          Int     @default(0)
+  nom            String
+  description    String?
+  quantite       Float   @default(1)
+  prixUnitaireHT Float
+  tva            String  @default("non_defini")
+  totalHT        Float
 }
 
 // Detail ligne a ligne de la colonne "payments" de l'export Synec (voir
@@ -265,6 +284,9 @@ model Devis {
   dateAcceptation       DateTime?
   dateRefus             DateTime?
   motifRefus            String?
+  // Facture creee par transformerDevisEnFacture (Phase 2) une fois le
+  // devis accepte - relation inverse de Facture.devisId.
+  facture               Facture?
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
 }

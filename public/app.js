@@ -277,7 +277,7 @@ const CLE_ONGLET_ACTIF = "copilote_onglet_actif";
 // Prefixes de tous les panneaux de detail crees via creerPanneauDetail
 // (voir plus bas) - utilise par basculerOnglet ci-dessous pour fermer tout
 // panneau reste ouvert en changeant d'onglet, quel qu'il soit.
-const PREFIXES_PANNEAU_DETAIL = ["mouv", "suivimois", "ff", "encours", "dextenv", "visio", "archv2", "frn", "devis"];
+const PREFIXES_PANNEAU_DETAIL = ["mouv", "suivimois", "ff", "encours", "dextenv", "visio", "archv2", "frn", "devis", "tf"];
 
 function basculerOnglet(nom) {
   const panneauExiste = document.querySelector(`.onglet-panneau[data-panneau="${nom}"]`);
@@ -1333,7 +1333,7 @@ window.invaliderMoisDepuisUI = invaliderMoisDepuisUI;
 // brut, avec un filtre par periode/montant/client en plus).
 let facturesImpayeesBrutes = [];
 
-const LIBELLE_STATUT_FACTURE = { impayee: "Impayée", partiellement_payee: "Partiellement payée" };
+const LIBELLE_STATUT_FACTURE = { impayee: "Impayée", partiellement_payee: "Partiellement payée", payee: "Payée", cloturee: "Clôturée" };
 
 // Sans aucun filtre actif, le tableau n'affiche que les N factures les plus
 // anciennes (deja triees par date d'emission croissante cote serveur,
@@ -1376,7 +1376,7 @@ function afficherFacturesImpayeesFiltrees() {
     facturesAffichees
       .map(
         (f) => `
-    <tr>
+    <tr class="cab-ligne-cliquable" onclick="tfOuvrirDetail('${f.id}')">
       <td>${echapper(f.reference)}</td>
       <td>${echapper(f.clientNom)}</td>
       <td>${fmtDate(f.dateEmission)}</td>
@@ -1398,6 +1398,7 @@ function afficherFacturesImpayeesFiltrees() {
               montant: echapper(fmtMontant(f.montantTTC)),
               metaGauche: `${echapper(fmtDate(f.dateEmission))}${f.reference ? ` · ${echapper(f.reference)}` : ""}`,
               statutHtml: `<span class="cab-statut-point cab-statut-${f.statut}">${echapper(LIBELLE_STATUT_FACTURE[f.statut] || f.statut)}</span>`,
+              onclick: `tfOuvrirDetail('${f.id}')`,
             })
           )
           .join("")
@@ -7366,9 +7367,27 @@ function devisRenduDetail(detail) {
   } else if (detail.statut === "envoye") {
     boutons.push(`<button type="button" onclick="devisChangerStatut('${detail.id}', 'accepte', this)">Marquer accepté</button>`);
     boutons.push(`<button type="button" class="ghost" onclick="devisRefuser('${detail.id}', this)">Marquer refusé</button>`);
+  } else if (detail.statut === "accepte") {
+    boutons.push(`<button type="button" onclick="devisTransformerEnFacture('${detail.id}', this)">Transformer en facture</button>`);
   }
   actions.innerHTML = boutons.join("");
 }
+
+async function devisTransformerEnFacture(id, bouton) {
+  if (!confirm("Transformer ce devis en facture ? Cette action attribue un numéro de facture définitif et ne peut pas être annulée.")) return;
+  if (bouton) { bouton.disabled = true; bouton.textContent = "Transformation…"; }
+  try {
+    const res = await fetch(`/api/devis/${id}/transformer-en-facture`, { method: "POST" });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Transformation impossible.");
+    devisFermerDetail();
+    await chargerDevis();
+    await chargerFacturesImpayees();
+  } catch (err) {
+    if (bouton) { bouton.disabled = false; bouton.textContent = "Transformer en facture"; }
+    alert(err.message);
+  }
+}
+window.devisTransformerEnFacture = devisTransformerEnFacture;
 
 function devisChargerDocumentDetail() {
   if (!devisDetailCourant) return;
@@ -7415,6 +7434,227 @@ async function devisSupprimer(id, bouton) {
 }
 window.devisSupprimer = devisSupprimer;
 
+// --- Module natif devis/facture/planning (Phase 2 : factures natives) ----
+//
+// Upgrade de l'ecran "Factures impayees" (jusqu'ici 100% lecture seule,
+// aucun clic de ligne) en panneau de detail cliquable (pattern Visio/Devis).
+// Les factures d'origine "synec" restent en lecture seule (pas de lignes,
+// pas d'edition, pas de PDF natif) ; les factures "native" sont editables
+// et peuvent recevoir un encaissement manuel.
+
+let tfDetailCourant = null;
+
+function tfCreerLigneHtml() {
+  return `
+    <div class="devis-ligne-form">
+      <input type="text" class="devis-ligne-nom" placeholder="Désignation" required />
+      <input type="text" class="devis-ligne-description" placeholder="Description (optionnel)" />
+      <input type="number" class="devis-ligne-quantite" placeholder="Qté" value="1" min="0" step="0.01" />
+      <input type="number" class="devis-ligne-prix" placeholder="Prix U. HT" min="0" step="0.01" required />
+      <select class="devis-ligne-tva">${TVA_OPTIONS_DEVIS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      <button type="button" class="ghost" onclick="this.closest('.devis-ligne-form').remove()">✕</button>
+    </div>`;
+}
+
+function tfLignesDepuisFormulaire(conteneurId) {
+  return Array.from(document.querySelectorAll(`#${conteneurId} .devis-ligne-form`)).map((ligne) => ({
+    nom: ligne.querySelector(".devis-ligne-nom").value,
+    description: ligne.querySelector(".devis-ligne-description").value || undefined,
+    quantite: Number(ligne.querySelector(".devis-ligne-quantite").value) || 1,
+    prixUnitaireHT: Number(ligne.querySelector(".devis-ligne-prix").value),
+    tva: ligne.querySelector(".devis-ligne-tva").value,
+  }));
+}
+
+function tfInitialiserControles() {
+  tfPanneau.initialiserFermeture();
+  const panneauTf = document.getElementById("tf-detail-panneau");
+  if (panneauTf) {
+    panneauTf.querySelectorAll(".cab-detail-onglet").forEach((bouton) => {
+      if (bouton.dataset.initialise) return;
+      bouton.addEventListener("click", () => tfPanneau.basculerOnglet(bouton.dataset.detailOnglet));
+      bouton.dataset.initialise = "1";
+    });
+  }
+
+  const btnNouvelle = document.getElementById("tf-btn-nouvelle");
+  if (btnNouvelle && !btnNouvelle.dataset.initialise) {
+    btnNouvelle.addEventListener("click", async () => {
+      const selectSociete = document.getElementById("tf-creer-societe");
+      if (devisSocietes.length === 0) await chargerSocietesDevis();
+      selectSociete.innerHTML = `<option value="">Société...</option>` + devisSocietes.map((s) => `<option value="${s.id}">${echapper(s.nom)}</option>`).join("");
+      document.getElementById("tf-creer-lignes").innerHTML = tfCreerLigneHtml();
+      document.getElementById("tf-creer-resultat").innerHTML = "";
+      document.getElementById("tf-nouvelle-modal").hidden = false;
+    });
+    btnNouvelle.dataset.initialise = "1";
+  }
+  document.getElementById("tf-nouvelle-fermer")?.addEventListener("click", () => {
+    document.getElementById("tf-nouvelle-modal").hidden = true;
+  });
+  document.getElementById("tf-creer-ajouter-ligne")?.addEventListener("click", () => {
+    document.getElementById("tf-creer-lignes").insertAdjacentHTML("beforeend", tfCreerLigneHtml());
+  });
+
+  const formCreer = document.getElementById("form-tf-creer");
+  if (formCreer && !formCreer.dataset.initialise) {
+    formCreer.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const resultatDiv = document.getElementById("tf-creer-resultat");
+      const corps = {
+        societeId: document.getElementById("tf-creer-societe").value,
+        clientNom: document.getElementById("tf-creer-client-nom").value,
+        joursEcheance: Number(document.getElementById("tf-creer-jours-echeance").value) || 30,
+        lignes: tfLignesDepuisFormulaire("tf-creer-lignes"),
+      };
+      try {
+        const res = await fetch("/api/factures-natives", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(corps),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Création impossible.");
+        formCreer.reset();
+        document.getElementById("tf-nouvelle-modal").hidden = true;
+        await chargerFacturesImpayees();
+      } catch (err) {
+        resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> ${echapper(err.message)}`;
+      }
+    });
+    formCreer.dataset.initialise = "1";
+  }
+
+  document.getElementById("tf-encaissement-fermer")?.addEventListener("click", () => {
+    document.getElementById("tf-encaissement-modal").hidden = true;
+  });
+  const formEncaissement = document.getElementById("form-tf-encaissement");
+  if (formEncaissement && !formEncaissement.dataset.initialise) {
+    formEncaissement.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!tfDetailCourant) return;
+      const resultatDiv = document.getElementById("tf-encaissement-resultat");
+      const corps = {
+        montant: Number(document.getElementById("tf-encaissement-montant").value),
+        mode: document.getElementById("tf-encaissement-mode").value,
+        date: document.getElementById("tf-encaissement-date").value || undefined,
+        note: document.getElementById("tf-encaissement-note").value || undefined,
+      };
+      try {
+        const res = await fetch(`/api/factures/${tfDetailCourant.id}/encaissements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(corps),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Enregistrement impossible.");
+        formEncaissement.reset();
+        document.getElementById("tf-encaissement-modal").hidden = true;
+        tfPanneau.ouvrir(tfDetailCourant.id);
+        await chargerFacturesImpayees();
+      } catch (err) {
+        resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> ${echapper(err.message)}`;
+      }
+    });
+    formEncaissement.dataset.initialise = "1";
+  }
+}
+
+const tfPanneau = creerPanneauDetail("tf", {
+  chargerDetail: async (id) => {
+    const res = await fetch(`/api/factures/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.erreur || "Facture introuvable.");
+    const detail = await res.json();
+    tfDetailCourant = detail;
+    return detail;
+  },
+  rendu: (detail) => tfRenduDetail(detail),
+  chargerDocument: () => tfChargerDocumentDetail(),
+});
+
+function tfOuvrirDetail(id) {
+  tfPanneau.ouvrir(id);
+}
+window.tfOuvrirDetail = tfOuvrirDetail;
+
+function tfFermerDetail() {
+  tfDetailCourant = null;
+  tfPanneau.fermer();
+}
+window.tfFermerDetail = tfFermerDetail;
+
+function tfBasculerOngletDetail(nom) {
+  tfPanneau.basculerOnglet(nom);
+}
+window.tfBasculerOngletDetail = tfBasculerOngletDetail;
+
+function tfRenduDetail(detail) {
+  document.getElementById("tf-detail-titre").textContent = detail.reference;
+  const statutSpan = document.getElementById("tf-detail-statut");
+  statutSpan.className = `cab-statut-point cab-statut-${detail.statut}`;
+  statutSpan.textContent = LIBELLE_STATUT_FACTURE[detail.statut] || detail.statut;
+
+  const estNative = detail.origine === "native";
+  const lignesInfo = [
+    ["Origine", estNative ? "Native" : "Synec (import)"],
+    ["Société", echapper(detail.societe?.nom || "—")],
+    ["Client", echapper(detail.clientNom)],
+    ["Émis le", echapper(fmtDate(detail.dateEmission))],
+    ["Échéance", echapper(detail.dateEcheance ? fmtDate(detail.dateEcheance) : "—")],
+  ];
+
+  const lignesTableHtml = detail.lignes?.length
+    ? `<h3 style="margin-top:16px">Lignes</h3>
+       <div class="table-scroll"><table><thead><tr><th>Désignation</th><th>Qté</th><th>Prix U. HT</th><th>Total HT</th></tr></thead><tbody>
+       ${detail.lignes
+         .map(
+           (l) => `<tr><td>${echapper(l.nom)}${l.description ? `<br><span class="aide-inline">${echapper(l.description)}</span>` : ""}</td><td>${l.quantite}</td><td>${fmtMontant(l.prixUnitaireHT)}</td><td>${fmtMontant(l.totalHT)}</td></tr>`
+         )
+         .join("")}
+       </tbody></table></div>`
+    : "";
+
+  const encaissementsHtml = detail.encaissements?.length
+    ? `<h3 style="margin-top:16px">Encaissements</h3>
+       <ul class="rapprochement-historique">
+       ${detail.encaissements.map((e) => `<li>${echapper(fmtDate(e.date))} — ${fmtMontant(e.montant)} (${echapper(e.mode)})${e.note ? ` — ${echapper(e.note)}` : ""}</li>`).join("")}
+       </ul>`
+    : `<p class="liste-vide" style="margin-top:16px">Aucun encaissement enregistré.</p>`;
+
+  document.getElementById("tf-detail-details").innerHTML = `
+    ${lignesInfo.map(([label, valeur]) => `<div class="cab-detail-ligne"><span>${label}</span><span>${valeur}</span></div>`).join("")}
+    <div class="cab-detail-ligne"><span>Montant HT</span><span>${fmtMontant(detail.montantHT || 0)}</span></div>
+    <div class="cab-detail-ligne"><span><strong>Montant TTC</strong></span><span><strong>${fmtMontant(detail.montantTTC)}</strong></span></div>
+    <div class="cab-detail-ligne"><span>Réglé</span><span>${fmtMontant(detail.montantRegle || 0)}</span></div>
+    ${lignesTableHtml}
+    ${encaissementsHtml}`;
+
+  const actions = document.getElementById("tf-detail-actions");
+  const boutons = [];
+  if (estNative) {
+    boutons.push(`<button type="button" class="ghost" onclick="tfBasculerOngletDetail('document')">Voir le document</button>`);
+    if (detail.statut !== "payee") {
+      boutons.push(`<button type="button" onclick="tfOuvrirEncaissement()">Enregistrer un encaissement</button>`);
+    }
+  }
+  actions.innerHTML = boutons.join("");
+}
+
+function tfOuvrirEncaissement() {
+  document.getElementById("form-tf-encaissement").reset();
+  document.getElementById("tf-encaissement-resultat").innerHTML = "";
+  document.getElementById("tf-encaissement-modal").hidden = false;
+}
+window.tfOuvrirEncaissement = tfOuvrirEncaissement;
+
+function tfChargerDocumentDetail() {
+  if (!tfDetailCourant) return;
+  const conteneur = document.getElementById("tf-detail-document");
+  if (tfDetailCourant.origine !== "native") {
+    conteneur.innerHTML = `<p class="liste-vide">Document PDF disponible uniquement pour une facture native (une facture Synec n'a pas de PDF généré par l'app).</p>`;
+    return;
+  }
+  afficherPdfDansConteneur(conteneur, `/api/factures/${tfDetailCourant.id}/pdf`, `${tfDetailCourant.reference}.pdf`);
+}
+
 // Force un nouveau calcul de mise en page/peinture sur tout le document -
 // tentative supplementaire contre le "fondu" assombri persistant signale
 // par l'utilisateur sur Accueil et Factures fournisseurs : rien dans le
@@ -7438,6 +7678,7 @@ async function rafraichirTout() {
   ffInitialiserControles();
   visioInitialiserControles();
   devisInitialiserControles();
+  tfInitialiserControles();
   trInitialiserSynthesePeriode();
   mouvInitialiserPeriode();
   mouvPanneau.initialiserFermeture();
