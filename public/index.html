@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Copilote Brochant — Réception CSV</title>
   <link rel="icon" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=56" />
+  <link rel="stylesheet" href="/styles.css?v=57" />
 </head>
 <body>
   <!-- Coquille V2 (refonte UX/UI, novembre 2026, maquette fournie) : sidebar
@@ -927,7 +927,9 @@
       <section class="carte accent-violet">
         <h2>Ajouter des photos</h2>
         <form id="form-realisations" class="form-grille">
-          <select id="realisations-activite" required></select>
+          <fieldset id="realisations-destinataires" class="realisations-destinataires">
+            <legend>Envoyer à</legend>
+          </fieldset>
           <input type="text" id="realisations-chantier" placeholder="Nom du chantier (optionnel)" />
           <input type="file" id="realisations-fichiers" accept="image/jpeg,image/png,image/webp" multiple required />
           <button type="submit">Envoyer les photos</button>
@@ -1448,7 +1450,7 @@
        raison que dans construireVisioClientPageHtml (src/services/visio.ts) -
        jamais "latest", pas de bundler cote front. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.min.js"></script>
-  <script src="/app.js?v=82"></script>
+  <script src="/app.js?v=83"></script>
   <script src="/navigation.js?v=5"></script>
   <script src="/morgane.js?v=4"></script>
 </body>

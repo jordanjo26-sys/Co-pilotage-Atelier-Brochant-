@@ -1090,6 +1090,24 @@ tr.rapprochement-detail-ligne[hidden] { display: none; }
 .form-grille textarea { min-height: 90px; resize: vertical; font-family: inherit; }
 .form-grille.pleine-largeur, .champ-pleine-largeur { grid-column: 1 / -1; }
 
+/* Choix de plusieurs destinataires a la fois (module Realisations) : des
+   cases a cocher plutot qu'un <select multiple>, illisible/peu pratique au
+   doigt sur mobile (pas de vraie selection multiple tactile sur iOS) - voir
+   app.js, chargerActivitesRealisations/soumission du formulaire. */
+.realisations-destinataires {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+.realisations-destinataires legend { font-size: 11.5px; font-weight: 600; color: var(--ink-muted); padding: 0 4px; }
+.realisations-destinataires label { flex-direction: row !important; align-items: center; gap: 6px !important; font-weight: 500 !important; color: var(--ink) !important; }
+.realisations-destinataires input[type="checkbox"] { width: 16px; height: 16px; }
+
 /* ---------- Regroupement visuel de formulaire (finition mobile V2) ----------
    Simple repere visuel entre groupes de champs lies (ex. "Coordonnees" /
    "Adresse" / "Planning") sur un long formulaire - jamais un element de

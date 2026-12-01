@@ -5208,9 +5208,54 @@ async function chargerJournal() {
 
 let activitesRealisationsCache = [];
 
+// Compression cote client avant envoi (demande explicite de l'utilisateur :
+// "ça met énormément de temps, c'est pas fluide du tout") : une photo de
+// téléphone récent pèse souvent 5 à 15 Mo, jamais necessaire pour une
+// galerie consultee a l'ecran - meme principe que la piece jointe envoyee a
+// Morgane (voir morgane.js), limite de cote plus genereuse ici (2000px,
+// contre 1800 pour un simple document de travail) car ces photos restent
+// affichees en galerie, parfois ouvertes en grand par le prestataire.
+// Retombe sur le fichier d'origine si la compression echoue pour une
+// raison quelconque (format non decodable par le navigateur...) plutot que
+// de bloquer tout l'envoi pour une seule photo.
+const REALISATIONS_COTE_MAX = 2000;
+function compresserPhotoRealisation(fichier) {
+  return new Promise((resolve) => {
+    const urlObjet = URL.createObjectURL(fichier);
+    const image = new Image();
+    image.onload = () => {
+      let { width, height } = image;
+      if (width > REALISATIONS_COTE_MAX || height > REALISATIONS_COTE_MAX) {
+        const ratio = Math.min(REALISATIONS_COTE_MAX / width, REALISATIONS_COTE_MAX / height);
+        width = Math.round(width * ratio);
+        height = Math.round(height * ratio);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(image, 0, 0, width, height);
+      URL.revokeObjectURL(urlObjet);
+      canvas.toBlob(
+        (blob) => resolve(blob ? { blob, nom: fichier.name.replace(/\.[^.]+$/, "") + ".jpg" } : { blob: fichier, nom: fichier.name }),
+        "image/jpeg",
+        0.82
+      );
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(urlObjet);
+      resolve({ blob: fichier, nom: fichier.name });
+    };
+    image.src = urlObjet;
+  });
+}
+
 async function chargerActivitesRealisations() {
   const conteneur = document.getElementById("liste-activites-realisations");
-  const selectActivite = document.getElementById("realisations-activite");
+  // Cases a cocher plutot qu'un <select> a choix unique (demande explicite
+  // de l'utilisateur : pouvoir envoyer le meme lot de photos a plusieurs
+  // destinataires - ex. Jonathan ET Stéphane - d'un seul coup, au lieu de
+  // refaire tout l'envoi une seconde fois).
+  const groupeDestinataires = document.getElementById("realisations-destinataires");
   if (!conteneur) return;
   try {
     const res = await fetch("/api/realisations/activites");
@@ -5231,8 +5276,18 @@ async function chargerActivitesRealisations() {
       )
       .join("");
 
-    if (selectActivite && selectActivite.options.length === 0) {
-      selectActivite.innerHTML = activites.map((a) => `<option value="${a.id}">${echapper(a.nom)}</option>`).join("");
+    // Rempli une seule fois (comme l'ancien <select>) : ne pas decocher les
+    // choix de l'utilisateur si cette fonction est rappelee apres un envoi.
+    if (groupeDestinataires && groupeDestinataires.querySelectorAll('input[type="checkbox"]').length === 0) {
+      groupeDestinataires.insertAdjacentHTML(
+        "beforeend",
+        activites
+          .map(
+            (a) => `
+        <label><input type="checkbox" name="realisations-destinataire" value="${a.id}" checked /> ${echapper(a.nom)}</label>`
+          )
+          .join("")
+      );
     }
   } catch (err) {
     conteneur.innerHTML = `<p class="aide-inline">Erreur : ${echapper(err.message)}</p>`;
@@ -5317,55 +5372,84 @@ async function supprimerPhotoRealisation(id, bouton) {
 }
 window.supprimerPhotoRealisation = supprimerPhotoRealisation;
 
+// Envoie un lot de photos deja compressees (voir compresserPhotoRealisation)
+// a UNE activite, avec suivi de progression - extrait de l'ancien gestionnaire
+// de soumission pour etre rappele plusieurs fois (une fois par destinataire
+// coche), sans dupliquer la compression a chaque appel.
+function envoyerPhotosVersActivite(activiteId, photosCompressees, chantierNom, onProgression) {
+  const donnees = new FormData();
+  donnees.append("activiteId", activiteId);
+  if (chantierNom) donnees.append("chantierNom", chantierNom);
+  for (const { blob, nom } of photosCompressees) donnees.append("photos", blob, nom);
+
+  // XMLHttpRequest plutot que fetch (demande explicite de l'utilisateur :
+  // aucune indication de duree/avancement pendant l'envoi de plusieurs
+  // photos, "extremement long" sans le moindre repere) - fetch n'expose
+  // aucun evenement de progression sur l'envoi d'un corps de requete,
+  // contrairement a XMLHttpRequest.upload.onprogress.
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/realisations");
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable) onProgression(Math.round((e.loaded / e.total) * 100));
+    });
+    xhr.addEventListener("load", () => {
+      let reponse;
+      try {
+        reponse = JSON.parse(xhr.responseText);
+      } catch {
+        return reject(new Error("Réponse invalide du serveur."));
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(reponse);
+      else reject(new Error(reponse.erreur || "Échec de l'envoi."));
+    });
+    xhr.addEventListener("error", () => reject(new Error("Échec de l'envoi (connexion interrompue).")));
+    xhr.send(donnees);
+  });
+}
+
 const formRealisations = document.getElementById("form-realisations");
 if (formRealisations) {
   formRealisations.addEventListener("submit", async (e) => {
     e.preventDefault();
     const resultatDiv = document.getElementById("resultat-realisations");
     const champFichiers = document.getElementById("realisations-fichiers");
-    const activiteId = document.getElementById("realisations-activite").value;
     const chantierNom = document.getElementById("realisations-chantier").value.trim();
+    const destinataires = [...document.querySelectorAll('input[name="realisations-destinataire"]:checked')].map((c) => ({
+      id: c.value,
+      nom: activitesRealisationsCache.find((a) => a.id === c.value)?.nom || "",
+    }));
     if (!champFichiers.files.length) {
       resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> Choisissez au moins une photo.`;
       return;
     }
+    if (destinataires.length === 0) {
+      resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> Choisissez au moins un destinataire.`;
+      return;
+    }
 
-    const donnees = new FormData();
-    donnees.append("activiteId", activiteId);
-    if (chantierNom) donnees.append("chantierNom", chantierNom);
-    for (const fichier of champFichiers.files) donnees.append("photos", fichier);
-
-    // XMLHttpRequest plutot que fetch (demande explicite de l'utilisateur :
-    // aucune indication de duree/avancement pendant l'envoi de plusieurs
-    // photos, "extremement long" sans le moindre repere) - fetch n'expose
-    // aucun evenement de progression sur l'envoi d'un corps de requete,
-    // contrairement a XMLHttpRequest.upload.onprogress.
     try {
-      const data = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/realisations");
-        xhr.upload.addEventListener("progress", (e) => {
-          if (!e.lengthComputable) return;
-          const pourcentage = Math.round((e.loaded / e.total) * 100);
+      // Compression une seule fois pour tous les destinataires (jamais
+      // refaite par envoi) : les photos compressees (blobs en memoire) sont
+      // simplement reutilisees dans chaque FormData envoye ci-dessous.
+      resultatDiv.innerHTML = `<div>Préparation de ${champFichiers.files.length} photo(s)…</div>`;
+      const photosCompressees = await Promise.all([...champFichiers.files].map(compresserPhotoRealisation));
+
+      let totalAjoutees = 0;
+      for (const [index, destinataire] of destinataires.entries()) {
+        const prefixe = destinataires.length > 1 ? `Destinataire ${index + 1}/${destinataires.length} (${echapper(destinataire.nom)}) — ` : "";
+        const data = await envoyerPhotosVersActivite(destinataire.id, photosCompressees, chantierNom, (pourcentage) => {
           resultatDiv.innerHTML = `
-            <div>Envoi en cours… ${pourcentage}% (${champFichiers.files.length} photo(s))</div>
+            <div>${prefixe}Envoi en cours… ${pourcentage}% (${champFichiers.files.length} photo(s))</div>
             <div class="barre-progression-upload"><div class="barre-progression-upload-remplissage" style="width:${pourcentage}%"></div></div>`;
         });
-        xhr.addEventListener("load", () => {
-          let reponse;
-          try {
-            reponse = JSON.parse(xhr.responseText);
-          } catch {
-            return reject(new Error("Réponse invalide du serveur."));
-          }
-          if (xhr.status >= 200 && xhr.status < 300) resolve(reponse);
-          else reject(new Error(reponse.erreur || "Échec de l'envoi."));
-        });
-        xhr.addEventListener("error", () => reject(new Error("Échec de l'envoi (connexion interrompue).")));
-        xhr.send(donnees);
-      });
-      resultatDiv.innerHTML = `${data.length} photo(s) ajoutée(s).`;
+        totalAjoutees += data.length;
+      }
+      resultatDiv.innerHTML = `${totalAjoutees} photo(s) ajoutée(s) pour ${destinataires.length} destinataire(s).`;
       formRealisations.reset();
+      // reset() recoche les cases a leur etat "checked" d'origine (toutes,
+      // voir chargerActivitesRealisations) - comportement voulu, pas besoin
+      // de les re-sélectionner a chaque nouvel envoi.
       await Promise.all([chargerActivitesRealisations(), chargerPhotosRealisations()]);
     } catch (err) {
       resultatDiv.innerHTML = `<span class="badge badge-echec">Erreur</span> ${echapper(err.message)}`;
