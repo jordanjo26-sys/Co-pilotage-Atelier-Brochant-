@@ -36,13 +36,15 @@ model Client {
   sourceImportId String?
   sourceImport   ImportBatch? @relation(fields: [sourceImportId], references: [id])
   // Module natif devis/facture/planning (remplacement progressif de Synec) :
-  // societeId nullable tant que la migration historique (Phase 5) n'a pas
-  // tague chaque client existant - voir Societe ci-dessous. origine
-  // distingue EXPLICITEMENT un client natif d'un client importe de Synec :
-  // ne jamais deduire l'origine de la seule nullite de sourceImportId, qui
-  // est reassigne a chaque reimport CSV (voir src/importers/synecClients.ts).
-  societeId      String?
-  societe        Societe?     @relation(fields: [societeId], references: [id])
+  // PAS de societeId ici - Atelier Brochant et France Degorgement sont un
+  // seul et meme SIRET (deux noms commerciaux, pas deux entites), confirme
+  // explicitement par l'utilisateur apres une premiere reponse erronee.
+  // Les clients sont donc entierement communs aux deux marques ; seul le
+  // document emis (Devis/Facture) porte la marque (voir Societe ci-dessous).
+  // origine distingue EXPLICITEMENT un client natif d'un client importe de
+  // Synec : ne jamais deduire l'origine de la seule nullite de
+  // sourceImportId, qui est reassigne a chaque reimport CSV (voir
+  // src/importers/synecClients.ts).
   origine        String? // "synec" | "native"
   devis          Devis[]
   createdAt      DateTime     @default(now())
@@ -82,14 +84,18 @@ model Facture {
   clotureSynec       Boolean        @default(false)
   sourceImportId     String?
   sourceImport       ImportBatch?   @relation(fields: [sourceImportId], references: [id])
-  // Module natif devis/facture/planning : meme principe que Client ci-dessus
-  // (societeId nullable jusqu'a la migration Phase 5, origine explicite
-  // "synec"|"native"). Pour une facture native, `reference` (deja @unique
-  // ci-dessus) devient directement le numero sequentiel legal natif
-  // ("AB-2027-00001", voir src/services/numerotation.ts) - aucun champ
-  // `numero` separe : pour une facture Synec, `reference` reste l'ancienne
-  // reference Synec, non modifiee. Le libelle affiche cote UI est pilote
-  // par `origine`.
+  // Module natif devis/facture/planning : societeId indique SEULEMENT sous
+  // quel nom commercial (Atelier Brochant/France Degorgement) la facture a
+  // ete emise - pas un cloisonnement de donnees (un seul SIRET reel, voir
+  // Societe ci-dessous ; contrairement a Client, qui n'a pas de societeId
+  // puisque les clients sont entierement communs aux deux marques).
+  // Nullable jusqu'a la migration Phase 5. origine explicite "synec"|
+  // "native" (meme principe que Client.origine). Pour une facture native,
+  // `reference` (deja @unique ci-dessus) devient directement le numero
+  // sequentiel legal natif ("AB-2027-00001", voir
+  // src/services/numerotation.ts) - aucun champ `numero` separe : pour une
+  // facture Synec, `reference` reste l'ancienne reference Synec, non
+  // modifiee. Le libelle affiche cote UI est pilote par `origine`.
   societeId          String?
   societe            Societe?       @relation(fields: [societeId], references: [id])
   origine            String? // "synec" | "native"
@@ -149,17 +155,30 @@ model Relance {
 // uniquement automatise par navigateur headless - voir
 // src/services/synecSync.ts/synecEcriture.ts/synecDevis.ts) - devis,
 // factures, suivi, relances, et le planning de techniciens -, sous deux
-// marques/societes distinctes ("Atelier Brochant"/"France Degorgement",
-// deja le choix propose par Synec cote devis - voir
-// src/services/synecDevis.ts, ParametresDevis.marque), chacune avec son
-// propre SIRET/numerotation legale/clients/planning. Voir le plan
-// d'implementation complet (phases) dans le fichier de suivi du projet.
+// noms commerciaux ("Atelier Brochant"/"France Degorgement", deja le choix
+// propose par Synec cote devis - voir src/services/synecDevis.ts,
+// ParametresDevis.marque) d'une seule et meme entreprise (UN SEUL SIRET -
+// confirme explicitement par l'utilisateur apres une premiere reponse
+// erronee affirmant le contraire). Chaque marque a donc sa propre
+// numerotation legale de devis/facture (code "AB"/"FD"), mais clients et
+// planning sont entierement COMMUNS aux deux. Voir le plan d'implementation
+// complet (phases) dans le fichier de suivi du projet.
 //
 // Les techniciens (equipe de terrain) sont PARTAGES entre les deux
 // societes (confirme explicitement par l'utilisateur) : Technicien n'a
 // donc pas de societeId, seule Intervention (le planning/chantier) en a
 // un.
 
+// Pas une entite juridique distincte : "Atelier Brochant" et "France
+// Degorgement" sont deux noms commerciaux d'une seule et meme entreprise
+// (un seul SIRET, confirme explicitement par l'utilisateur apres une
+// premiere reponse erronee disant le contraire) - ce modele existe pour
+// porter l'identite affichee sur un Devis/une Facture (logo/nom/mentions
+// legales) et sa propre serie de numerotation, PAS pour cloisonner les
+// donnees : Client est entierement commun aux deux (voir Client
+// ci-dessus). `siret`/`tvaIntracom` seront donc identiques sur les deux
+// lignes - duplication de donnees volontaire et sans consequence,
+// seulement affichee en pied de document.
 model Societe {
   id                 String                 @id @default(cuid())
   nom                String                 @unique // "Atelier Brochant" | "France Degorgement"
@@ -175,7 +194,6 @@ model Societe {
   // capital social, RCS, mentions CGV...).
   mentionsLegalesPdf String?
   actif              Boolean                @default(true)
-  clients            Client[]
   factures           Facture[]
   devis              Devis[]
   compteurs          CompteurNumerotation[]
