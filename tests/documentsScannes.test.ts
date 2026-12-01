@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs/promises";
+import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 import dotenv from "dotenv";
 
@@ -117,9 +118,20 @@ const PDF_MINIMAL = Buffer.from(
 
 test("enregistrerDocumentDepuisPieceJointe (piece jointe Morgane)", async (t) => {
   dotenv.config({ path: path.join(__dirname, "..", ".env") });
+  // process.env.DATABASE_URL peut deja pointer vers la base de test (deja
+  // suffixee "_test") si ce fichier s'execute dans le MEME processus que le
+  // bloc "enregistrerDocumentScanne" ci-dessus, qui mute process.env en
+  // premier : reappliquer le meme ".replace(...)" la suffixerait une
+  // seconde fois ("_test_test", une base jamais reinitialisee ni meme
+  // alignee sur le schema actuel) - bug reel trouve en ecrivant le test de
+  // doublon ci-dessous. Idempotent : ne suffixe que si ce n'est pas deja fait.
   const testDatabaseUrl =
     process.env.TEST_DATABASE_URL ||
-    (process.env.DATABASE_URL ? process.env.DATABASE_URL.replace(/(\?|$)/, "_test$1") : undefined);
+    (process.env.DATABASE_URL
+      ? process.env.DATABASE_URL.endsWith("_test")
+        ? process.env.DATABASE_URL
+        : process.env.DATABASE_URL.replace(/(\?|$)/, "_test$1")
+      : undefined);
   if (!testDatabaseUrl) {
     throw new Error("TEST_DATABASE_URL (ou DATABASE_URL) manquante : voir .env.example.");
   }
@@ -150,6 +162,48 @@ test("enregistrerDocumentDepuisPieceJointe (piece jointe Morgane)", async (t) =>
     assert.equal(doc.statutDext, "archive");
     const octets = await fs.readFile(doc.cheminFichier!);
     assert.equal(octets.subarray(0, 5).toString("latin1"), "%PDF-");
+  });
+
+  await t.test("meme fichier (meme hash) resoumis -> rejette avec un message clair, aucun doublon ni re-envoi Dext", async () => {
+    // Bug reel constate en production (decembre 2026) : une facture deja
+    // recue par e-mail (section 7) puis re-soumise manuellement via Morgane
+    // (meme fichier) faisait planter prisma.documentFournisseur.create() sur
+    // la contrainte unique hashFichier - l'erreur Prisma brute remontait
+    // telle quelle jusque dans le chat. Voir le controle en tete de
+    // finaliserDocument (documentsScannes.ts).
+    // Contenu unique genere a chaque execution (pas PDF_MINIMAL, deja
+    // utilise par un autre sous-test ci-dessus - la detection de doublon se
+    // fait sur le hash du FICHIER, pas sur le nom du fournisseur) : garantit
+    // qu'aucune execution precedente de ce test ne peut avoir deja laisse
+    // une ligne avec ce hash, quel que soit l'etat residuel de la base.
+    const pdfPourCeTest = Buffer.from(
+      `%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%DOUBLON-TEST-${crypto.randomUUID()}\n%%EOF`,
+      "latin1"
+    );
+    const premier = await enregistrerDocumentDepuisPieceJointe(prisma, {
+      buffer: pdfPourCeTest,
+      mimeType: "application/pdf",
+      type: "facture",
+      fournisseurNom: "Doublon SA",
+    });
+    assert.ok(premier.hashFichier);
+
+    await assert.rejects(
+      enregistrerDocumentDepuisPieceJointe(prisma, {
+        buffer: pdfPourCeTest,
+        mimeType: "application/pdf",
+        type: "facture",
+        fournisseurNom: "Doublon SA",
+      }),
+      (err: unknown) => {
+        assert.ok(err instanceof DocumentScanneError);
+        assert.match((err as Error).message, /deja ete enregistre/);
+        return true;
+      }
+    );
+
+    const nbDocuments = await prisma.documentFournisseur.count({ where: { hashFichier: premier.hashFichier! } });
+    assert.equal(nbDocuments, 1, "le second envoi ne doit creer aucune ligne supplementaire");
   });
 
   await t.test("type de fichier non pris en charge -> rejette", async () => {

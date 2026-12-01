@@ -2117,11 +2117,24 @@ quelle.`;
  * demandes jusqu'a obtenir une reponse textuelle finale (ou une limite de
  * tours de securite, pour eviter une boucle infinie en cas de comportement
  * inattendu du modele).
+ *
+ * `indicateurs` (optionnel, rempli par effet de bord) : signale au routeur
+ * HTTP si LA piece jointe fournie a ce tour a ete effectivement consommee
+ * par un outil qui en avait besoin (ex. classer_document_recu reussi) -
+ * demande explicite de l'utilisateur ("faut qu'on parle du même fichier
+ * dans la même conversation") : le front garde le fichier joint affiche et
+ * le renvoie tel quel a chaque message suivant tant qu'il n'a pas ete
+ * consomme (ou retire a la main), au lieu d'obliger a le re-selectionner a
+ * chaque tour - voir son utilisation dans la route /morgane/message et
+ * morgane.js. Un parametre out plutot qu'un changement du type de retour,
+ * pour ne pas toucher les autres appelants (googleAdsRecap.ts,
+ * pagesJaunesRecap.ts) qui n'ont jamais de piece jointe.
  */
 export async function repondreMorgane(
   prisma: PrismaClient,
   historique: MessageMorgane[],
-  pieceJointe?: PieceJointeMorgane
+  pieceJointe?: PieceJointeMorgane,
+  indicateurs?: { pieceJointeTraitee: boolean }
 ): Promise<string> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -2196,6 +2209,9 @@ export async function repondreMorgane(
     for (const bloc of reponse.content) {
       if (bloc.type === "tool_use") {
         const resultat = await executerOutil(prisma, bloc.name, bloc.input, pieceJointe);
+        if (pieceJointe && indicateurs && bloc.name === "classer_document_recu" && (resultat as { ok?: boolean })?.ok === true) {
+          indicateurs.pieceJointeTraitee = true;
+        }
         resultatsOutils.push({ type: "tool_result", tool_use_id: bloc.id, content: JSON.stringify(resultat) });
       }
     }

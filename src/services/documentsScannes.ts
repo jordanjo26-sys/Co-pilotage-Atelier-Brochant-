@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import PDFDocument from "pdfkit";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { TypeDocument, choisirAdresseDext } from "./gmailClassify";
 import { transfertAutomatiqueActif, envoyerVersDext, resoudreMontantsFacture } from "./gmailSync";
 import { getGmailClient } from "./googleAuth";
@@ -33,6 +33,19 @@ const TYPES_AUTORISES: TypeDocument[] = ["facture", "avoir", "bon_enlevement", "
 
 export function typeDocumentScanneValide(type: string): type is TypeDocument {
   return (TYPES_AUTORISES as string[]).includes(type);
+}
+
+function libelleStatutDext(statutDext: string): string {
+  switch (statutDext) {
+    case "envoye":
+      return "deja envoyee a Dext";
+    case "a_valider":
+      return "en attente d'envoi a Dext";
+    case "archive":
+      return "archivee (jamais envoyee a Dext, type non facturable)";
+    default:
+      return statutDext;
+  }
 }
 
 /** Met en page l'image deja nettoyee (cote frontend) sur une page A4, centree. */
@@ -97,6 +110,27 @@ async function finaliserDocument(
   }
 
   const hashFichier = sha256Hex(pdf);
+
+  // Garde-fou doublon AVANT toute action (ecriture disque, extraction IA,
+  // envoi Dext) : bug reel constate en production (decembre 2026) - une
+  // facture deja recue et traitee par e-mail (section 7) re-soumise
+  // manuellement (photo/piece jointe Morgane du MEME fichier) faisait
+  // echouer `prisma.documentFournisseur.create()` sur la contrainte unique
+  // hashFichier, APRES avoir deja renvoye la facture a Dext une seconde
+  // fois (effet de bord reel, pas seulement une erreur affichee) - le
+  // controle doit donc precede le reste, pas seulement entourer le create().
+  const existant = await prisma.documentFournisseur.findUnique({
+    where: { hashFichier },
+    include: { fournisseur: true },
+  });
+  if (existant) {
+    throw new DocumentScanneError(
+      `Ce fichier a deja ete enregistre le ${existant.createdAt.toLocaleDateString("fr-FR")}` +
+        (existant.fournisseur ? ` (fournisseur ${existant.fournisseur.nom})` : "") +
+        (existant.montantTTC != null ? `, montant TTC ${existant.montantTTC.toFixed(2)} €` : "") +
+        ` — statut : ${libelleStatutDext(existant.statutDext)}. Rien a refaire.`
+    );
+  }
 
   await fs.mkdir(DOSSIER_SCANS, { recursive: true });
   const cheminFichier = path.join(DOSSIER_SCANS, `${crypto.randomUUID()}.pdf`);
@@ -164,21 +198,34 @@ async function finaliserDocument(
     }
   }
 
-  const document = await prisma.documentFournisseur.create({
-    data: {
-      type: params.type,
-      fournisseurId: fournisseur.id,
-      fichierNom,
-      numero: params.numero?.trim() || null,
-      hashFichier,
-      statutDext,
-      montantHT,
-      montantTTC,
-      mimeType: "application/pdf",
-      dateReceptionMail: maintenant,
-      cheminFichier,
-    },
-  });
+  let document;
+  try {
+    document = await prisma.documentFournisseur.create({
+      data: {
+        type: params.type,
+        fournisseurId: fournisseur.id,
+        fichierNom,
+        numero: params.numero?.trim() || null,
+        hashFichier,
+        statutDext,
+        montantHT,
+        montantTTC,
+        mimeType: "application/pdf",
+        dateReceptionMail: maintenant,
+        cheminFichier,
+      },
+    });
+  } catch (err) {
+    // Filet de securite pour la course rare entre le controle ci-dessus et
+    // ce create() (ex. deux soumissions quasi simultanees du meme fichier) :
+    // le controle en tete de fonction couvre le cas normal, celui-ci evite
+    // seulement qu'une vraie course n'affiche malgre tout l'erreur Prisma
+    // brute (voir le commentaire sur le controle en tete de fonction).
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      throw new DocumentScanneError("Ce fichier vient d'etre enregistre (par un autre envoi simultane). Rien a refaire.");
+    }
+    throw err;
+  }
 
   await logEvenement(prisma, {
     evenement: "document_scanne",

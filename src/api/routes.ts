@@ -1743,8 +1743,14 @@ export function buildRouter(prisma: PrismaClient): Router {
     }
 
     try {
-      const reponse = await repondreMorgane(prisma, historique, pieceJointe);
-      res.json({ reponse });
+      // pieceJointeTraitee : voir repondreMorgane (morgane.ts) - signale au
+      // front si LE fichier joint a ce tour a ete reellement consomme, pour
+      // decider de le garder affiche/renvoye au tour suivant ou non (demande
+      // explicite de l'utilisateur : parler du meme fichier sans le
+      // re-joindre a chaque message).
+      const indicateurs = { pieceJointeTraitee: false };
+      const reponse = await repondreMorgane(prisma, historique, pieceJointe, indicateurs);
+      res.json({ reponse, pieceJointeTraitee: indicateurs.pieceJointeTraitee });
     } catch (err) {
       res.status(400).json({ erreur: (err as Error).message });
     }

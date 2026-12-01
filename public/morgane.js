@@ -403,7 +403,13 @@
     saisie.value = "";
     saisie.style.height = "auto";
     saisie.disabled = true;
-    retirerPieceJointe();
+    // Le fichier joint N'EST PLUS retire ici (demande explicite de
+    // l'utilisateur : "faut qu'on parle du meme fichier dans la meme
+    // conversation, c'est pas un vrai outil") - il reste affiche et sera
+    // rejoint au(x) message(s) suivant(s) tant qu'il n'a pas ete reellement
+    // traite par un outil cote serveur (voir pieceJointeTraitee plus bas) ou
+    // retire a la main (bouton ×, retirerPieceJointe). On ne garde ici que
+    // la miniature pour CETTE bulle (snapshot independant, cf. ajouterBulle).
     ajouterBulle(
       "user",
       texteAEnvoyer,
@@ -435,6 +441,13 @@
       rendreTexteAvecLiens(bulleAttente, data.reponse);
       historique.push({ role: "assistant", content: data.reponse });
       sauverHistorique(historique);
+      // Fichier joint reellement traite (voir pieceJointeTraitee cote
+      // serveur, morgane.ts) : on peut le retirer, il n'y a plus de raison
+      // de le renvoyer aux messages suivants. Sinon (texte seul, ou piece
+      // jointe pas encore traitee - ex. Morgane a pose une question avant
+      // de pouvoir la classer) : on la garde affichee et jointe au prochain
+      // message, tant que l'utilisateur ne la retire pas lui-meme.
+      if (pieceJointeAEnvoyer && data.pieceJointeTraitee && pieceJointeActuelle === pieceJointeAEnvoyer) retirerPieceJointe();
       // rafraichirTout n'existe que sur le tableau de bord (index.html) :
       // optionnel partout ailleurs, jamais une erreur si absente.
       if (typeof window.rafraichirTout === "function") await window.rafraichirTout();
