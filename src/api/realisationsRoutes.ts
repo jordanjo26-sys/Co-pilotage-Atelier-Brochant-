@@ -38,7 +38,7 @@ const upload = multer({
     destination: (_req, _file, cb) => cb(null, os.tmpdir()),
     filename: (_req, _file, cb) => cb(null, `realisation-${crypto.randomUUID()}`),
   }),
-  limits: { fileSize: 20 * 1024 * 1024, files: 50 },
+  limits: { fileSize: 20 * 1024 * 1024, files: 200 },
   fileFilter: (_req, file, cb) => {
     if (!TYPES_IMAGE_REALISATIONS[file.mimetype]) {
       return cb(new Error(`Type de fichier non autorisé : "${file.mimetype}" (JPEG, PNG ou WebP uniquement).`));
@@ -67,11 +67,11 @@ export function buildRealisationsRouter(prisma: PrismaClient): Router {
   });
 
   router.post("/", (req, res) => {
-    // "photos" (pluriel) : plusieurs fichiers en un seul envoi, jusqu'a 50 -
+    // "photos" (pluriel) : plusieurs fichiers en un seul envoi, jusqu'a 200 -
     // demande explicite de l'utilisateur ("choisir les photos" une seule
     // fois, pas une par une - un chantier reel en a fait remonter jusqu'a
-    // une trentaine d'un coup).
-    upload.array("photos", 50)(req, res, async (err) => {
+    // une cinquantaine d'un coup, limite initiale de 50 trop juste).
+    upload.array("photos", 200)(req, res, async (err) => {
       if (err) return res.status(400).json({ erreur: (err as Error).message });
       const fichiers = (req.files as Express.Multer.File[]) || [];
       if (fichiers.length === 0) return res.status(400).json({ erreur: "Aucune photo reçue (champ 'photos' attendu)." });
