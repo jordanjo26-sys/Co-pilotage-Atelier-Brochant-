@@ -1030,7 +1030,7 @@ model PropositionPagesJaunes {
 // nginx dediee dans bootstrap.sh).
 model ActiviteRealisation {
   id                      String             @id @default(cuid())
-  nom                     String             @unique // "Atelier Brochant" | "France Dégorgement"
+  nom                     String             @unique // "Atelier Brochant" | "France Dégorgement" | "France Dégorgement (Jonathan)"
   email                   String
   tokenGalerie            String             @unique
   derniereDigestEnvoyeeLe DateTime?

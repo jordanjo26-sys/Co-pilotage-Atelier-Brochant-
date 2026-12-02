@@ -54,22 +54,29 @@ test("Module Réalisations", async (t) => {
     return p;
   }
 
-  await t.test("assurerActivitesRealisations : crée les deux activités une seule fois, avec les bonnes adresses", async () => {
+  await t.test("assurerActivitesRealisations : crée les trois activités une seule fois, avec les bonnes adresses", async () => {
     await assurerActivitesRealisations(prisma);
     const activites = await listerActivitesRealisations(prisma);
-    assert.equal(activites.length, 2);
+    assert.equal(activites.length, 3);
     const brochant = activites.find((a) => a.nom === "Atelier Brochant");
     const degorgement = activites.find((a) => a.nom === "France Dégorgement");
+    const degorgementJonathan = activites.find((a) => a.nom === "France Dégorgement (Jonathan)");
     assert.equal(brochant?.email, "hello@jonathanhauet.fr");
     assert.equal(degorgement?.email, "stephane.fosseries@sylapps.com");
+    // Meme destinataire que "Atelier Brochant" (Jonathan), mais une activite
+    // bien distincte (nom unique, jeton de galerie propre) : les photos de
+    // degorgement qu'on lui envoie ne doivent jamais se melanger a celles de
+    // Stéphane ni à celles d'Atelier Brochant.
+    assert.equal(degorgementJonathan?.email, "hello@jonathanhauet.fr");
     assert.ok(brochant?.tokenGalerie && brochant.tokenGalerie.length >= 32, "jeton de galerie généré et suffisamment long");
     assert.notEqual(brochant?.tokenGalerie, degorgement?.tokenGalerie, "chaque activité a son propre jeton");
+    assert.notEqual(brochant?.tokenGalerie, degorgementJonathan?.tokenGalerie, "chaque activité a son propre jeton");
 
     // Rejoue l'appel : ne doit ni dupliquer, ni ecraser un email deja modifie.
     await modifierEmailActiviteRealisation(prisma, brochant!.id, "autre@exemple.fr");
     await assurerActivitesRealisations(prisma);
     const apresRejeu = await listerActivitesRealisations(prisma);
-    assert.equal(apresRejeu.length, 2);
+    assert.equal(apresRejeu.length, 3);
     assert.equal(apresRejeu.find((a) => a.nom === "Atelier Brochant")?.email, "autre@exemple.fr");
   });
 
@@ -141,8 +148,12 @@ test("Module Réalisations", async (t) => {
     const apres = await prisma.activiteRealisation.findUnique({ where: { id: degorgement.id } });
     assert.equal(apres?.derniereDigestEnvoyeeLe, null, "aucun envoi sans nouvelle photo");
 
+    // "equals", pas "contains" : "France Dégorgement (Jonathan)" (troisieme
+    // activite, decembre 2026) contiendrait aussi la sous-chaine "France
+    // Dégorgement" et pourrait masquer l'evenement de CETTE activite-ci si
+    // son propre evenement "ignoré" (elle aussi sans photo) est plus recent.
     const evenement = await prisma.journalEvenement.findFirst({
-      where: { evenement: "realisations_digest_non_envoye", action: { contains: "France Dégorgement" } },
+      where: { evenement: "realisations_digest_non_envoye", action: "Digest hebdomadaire réalisations — France Dégorgement" },
       orderBy: { horodatage: "desc" },
     });
     assert.ok(evenement, "un evenement 'ignoré' doit être journalisé");
@@ -156,8 +167,9 @@ test("Module Réalisations", async (t) => {
 
     await envoyerDigestHebdomadaireRealisations(prisma, new Date());
 
+    // "equals", meme raison que le sous-test precedent.
     const evenement = await prisma.journalEvenement.findFirst({
-      where: { evenement: "realisations_digest_non_envoye", action: { contains: "France Dégorgement" } },
+      where: { evenement: "realisations_digest_non_envoye", action: "Digest hebdomadaire réalisations — France Dégorgement" },
       orderBy: { horodatage: "desc" },
     });
     assert.match(evenement?.resultat || "", /aucune boîte Gmail active/i);

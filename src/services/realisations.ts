@@ -18,21 +18,29 @@ import { logEvenement } from "./journalService";
  * piece jointe (demande explicite : un lien plutot que des pieces jointes,
  * plus pratique avec beaucoup de photos).
  *
- * Une ActiviteRealisation par corps de metier (les deux memes marques que
- * dans Synec : "Atelier Brochant" et "France Dégorgement", chacune son
- * propre prestataire/e-mail) : chaque photo est rattachee a une seule
- * activite, jamais envoyee aux deux prestataires a la fois.
+ * Une ActiviteRealisation par destinataire/corps de metier (les memes
+ * marques que dans Synec - "Atelier Brochant" et "France Dégorgement" -
+ * chacune son propre prestataire/e-mail) : chaque photo est rattachee a une
+ * seule activite. Depuis decembre 2026, Jordan envoie aussi des photos de
+ * chantiers de degorgement a Jonathan (en plus de Stéphane, qui recoit deja
+ * "France Dégorgement") : une troisieme activite distincte
+ * ("France Dégorgement (Jonathan)") plutot que de reutiliser le nom "France
+ * Dégorgement" deja pris (contrainte unique sur le nom) - chaque
+ * destinataire choisit sa propre case a cocher a l'envoi, independamment des
+ * autres (voir app.js, formulaire "Ajouter des photos").
  */
 
 export class ActiviteRealisationError extends Error {}
 
 // Valeurs de depart (fournies explicitement par l'utilisateur, novembre
-// 2026) - creees une seule fois si la table est vide ; modifiables ensuite
-// dans l'application (modifierEmailActiviteRealisation), jamais ecrasees
-// par ce seed au redemarrage du serveur (skipDuplicates sur le nom unique).
+// 2026, puis complementees decembre 2026 pour Jonathan/degorgement) - creees
+// une seule fois si la table est vide ; modifiables ensuite dans
+// l'application (modifierEmailActiviteRealisation), jamais ecrasees par ce
+// seed au redemarrage du serveur (skipDuplicates sur le nom unique).
 const ACTIVITES_PAR_DEFAUT = [
   { nom: "Atelier Brochant", email: "hello@jonathanhauet.fr" },
   { nom: "France Dégorgement", email: "stephane.fosseries@sylapps.com" },
+  { nom: "France Dégorgement (Jonathan)", email: "hello@jonathanhauet.fr" },
 ];
 
 export async function assurerActivitesRealisations(prisma: PrismaClient): Promise<void> {
