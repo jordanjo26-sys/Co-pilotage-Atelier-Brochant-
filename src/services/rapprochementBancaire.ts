@@ -847,6 +847,25 @@ export interface ClientRemiseCheques {
   clientNom: string;
   montant: number;
   date: Date | null;
+  // Demande explicite de l'utilisateur (decembre 2026) : pouvoir indiquer,
+  // pour chaque cheque, si la facture reglee est a TVA 10% (travaux sur
+  // logement de plus de 2 ans) ou 20% (taux normal) - information utile au
+  // comptable pour l'ecriture de rapprochement. Facture ne stocke pas le
+  // taux lui-meme (pas de lignes, contrairement a Devis/LigneDevis) : on le
+  // RECALCULE depuis montantHT/montantTTC, jamais une supposition - si
+  // montantHT est absent ou le ratio ne correspond a aucun taux francais
+  // standard (a 0.5 point pres, pour absorber les arrondis), on le dit
+  // explicitement plutot que d'afficher un taux faux.
+  tauxTvaApprox: string | null;
+}
+
+const TAUX_TVA_STANDARDS = [20, 10, 5.5, 2.1];
+
+function calculerTauxTvaApprox(montantHT: number | null | undefined, montantTTC: number): string | null {
+  if (!montantHT || montantHT <= 0 || montantTTC <= 0) return null;
+  const tauxBrut = (montantTTC / montantHT - 1) * 100;
+  const standard = TAUX_TVA_STANDARDS.find((t) => Math.abs(t - tauxBrut) <= 0.5);
+  return standard !== undefined ? `${standard}%` : null;
 }
 
 export interface ResultatIdentificationRemiseCheques {
@@ -910,6 +929,7 @@ export async function identifierClientsRemiseCheques(
       clientNom: e.facture.clientNom,
       montant: e.montant,
       date: e.date,
+      tauxTvaApprox: calculerTauxTvaApprox(e.facture.montantHT, e.facture.montantTTC),
     }));
     return {
       statut: "rapproche_existant",
@@ -966,6 +986,7 @@ export async function identifierClientsRemiseCheques(
     clientNom: e.facture.clientNom,
     montant: e.montant,
     date: e.date,
+    tauxTvaApprox: calculerTauxTvaApprox(e.facture.montantHT, e.facture.montantTTC),
   }));
   return {
     statut: "trouve",

@@ -614,27 +614,30 @@ test("identifierClientsRemiseCheques : remise deja rapprochee, trouvee par sous-
   const { executerRapprochementBancaire, identifierClientsRemiseCheques } = await import("../src/services/rapprochementBancaire");
   const prisma = new PrismaClient();
 
-  async function facture(clientNom: string) {
+  async function facture(clientNom: string, montantTTC = 1000, montantHT?: number) {
     return prisma.facture.create({
-      data: { reference: ref("fact"), clientNom, montantTTC: 1000, statut: "payee" },
+      data: { reference: ref("fact"), clientNom, montantTTC, montantHT, statut: "payee" },
     });
   }
   async function encaissementCheque(factureId: string, date: Date, montant: number) {
     return prisma.encaissement.create({ data: { factureId, date, montant, mode: "Chèque" } });
   }
 
-  await t.test("remise deja rapprochee (releve importe) -> statut certain, clients lus sur les encaissements lies", async () => {
-    const f1 = await facture("Dupont SARL");
-    const f2 = await facture("Martin Plomberie");
-    await encaissementCheque(f1.id, new Date("2026-09-01"), 1500);
+  await t.test("remise deja rapprochee (releve importe) -> statut certain, clients lus sur les encaissements lies, taux de TVA recalcule", async () => {
+    // f1 : 1650 TTC / 1500 HT -> TVA a 10% pile (ex. travaux sur logement de
+    // plus de 2 ans). f2 : pas de montantHT connu -> taux non determinable,
+    // jamais invente (null, pas "20%" par defaut).
+    const f1 = await facture("Dupont SARL", 1650, 1500);
+    const f2 = await facture("Martin Plomberie", 2500);
+    await encaissementCheque(f1.id, new Date("2026-09-01"), 1650);
     await encaissementCheque(f2.id, new Date("2026-09-10"), 2500);
     await prisma.mouvementBancaire.create({
       data: {
         date: new Date("2026-09-20"),
         libelle: "REMISE CHEQUES 777",
         debit: 0,
-        credit: 4000,
-        montant: 4000,
+        credit: 4150,
+        montant: 4150,
         hashLigne: ref("hash-identif"),
       },
     });
@@ -645,16 +648,19 @@ test("identifierClientsRemiseCheques : remise deja rapprochee, trouvee par sous-
     assert.equal(resultat.clients.length, 2);
     const noms = resultat.clients.map((c) => c.clientNom).sort();
     assert.deepEqual(noms, ["Dupont SARL", "Martin Plomberie"]);
+    assert.equal(resultat.clients.find((c) => c.clientNom === "Dupont SARL")?.tauxTvaApprox, "10%");
+    assert.equal(resultat.clients.find((c) => c.clientNom === "Martin Plomberie")?.tauxTvaApprox, null);
   });
 
-  await t.test("pas encore de releve importe, un seul sous-ensemble exact -> trouve (a confirmer)", async () => {
-    const f1 = await facture("Durand Electricite");
+  await t.test("pas encore de releve importe, un seul sous-ensemble exact -> trouve (a confirmer), taux de TVA a 20%", async () => {
+    const f1 = await facture("Durand Electricite", 777.77, 648.14); // ~20%
     await encaissementCheque(f1.id, new Date("2026-10-05"), 777.77);
 
     const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2026-10-15"), montantTotal: 777.77 });
     assert.equal(resultat.statut, "trouve");
     assert.equal(resultat.clients.length, 1);
     assert.equal(resultat.clients[0].clientNom, "Durand Electricite");
+    assert.equal(resultat.clients[0].tauxTvaApprox, "20%");
   });
 
   await t.test("deux combinaisons possibles au meme montant -> ambigu, aucun client rendu", async () => {
