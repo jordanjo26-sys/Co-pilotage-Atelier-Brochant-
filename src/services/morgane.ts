@@ -7,6 +7,7 @@ import { synchroniserGmail } from "./gmailSync";
 import { listerFacturesARelancer, envoyerRelance } from "./relances";
 import { listerFournisseurs } from "./fournisseurs";
 import { executerRapprochementBancaire, identifierClientsRemiseCheques } from "./rapprochementBancaire";
+import { enregistrerDocumentRemiseCheques } from "./remisesChequesDocuments";
 import { synchroniserStripe, stripeEstConnecte } from "./stripeSync";
 import { enregistrerDecision, listerDecisions, TypeDecision } from "./decisions";
 import { logEvenement } from "./journalService";
@@ -195,7 +196,7 @@ const OUTILS: Anthropic.Tool[] = [
   {
     name: "identifier_clients_remise_cheques",
     description:
-      "Identifie a quel(s) client(s)/facture(s) correspond CHAQUE cheque d'une remise, a partir d'une photo envoyee par l'utilisateur (bordereau de remise de banque - BRED, Banque Populaire... - ou les cheques eux-memes avant depot). Un bordereau de remise liste normalement chaque cheque avec son propre montant (parfois aussi son numero) : lis-les TOUS et passe-les un par un dans 'montants', dans l'ordre du bordereau - c'est le cas normal et le plus fiable (chaque cheque est alors cherche individuellement, un cheque non trouve n'empeche jamais de resoudre les autres). N'utilise 'montantTotal' SEUL (sans 'montants') que si vraiment aucun detail par cheque n'est lisible. Lis aussi la date de la remise. Ne demande jamais a l'utilisateur de retaper ce qui est lisible sur la photo. Si un mouvement bancaire 'REMISE CHEQUES' correspondant a deja ete rapproche automatiquement, la reponse est immediate et certaine. Sinon, chaque montant cherche parmi les encaissements cheque pas encore rapproches est rapporte comme 'a confirmer une fois le releve importe', jamais comme certain. Rapporte toujours les cheques non resolus (nonIdentifies) sans les cacher.",
+      "Identifie a quel(s) client(s)/facture(s) correspond CHAQUE cheque d'une remise, a partir d'une photo envoyee par l'utilisateur (bordereau de remise de banque - BRED, Banque Populaire... - ou les cheques eux-memes avant depot). Un bordereau de remise liste normalement chaque cheque avec son propre montant (parfois aussi son numero) : lis-les TOUS et passe-les un par un dans 'montants', dans l'ordre du bordereau - c'est le cas normal et le plus fiable (chaque cheque est alors cherche individuellement, un cheque non trouve n'empeche jamais de resoudre les autres). N'utilise 'montantTotal' SEUL (sans 'montants') que si vraiment aucun detail par cheque n'est lisible. Lis aussi la date de la remise. Ne demande jamais a l'utilisateur de retaper ce qui est lisible sur la photo. Si un mouvement bancaire 'REMISE CHEQUES' correspondant a deja ete rapproche automatiquement, la reponse est immediate et certaine. Sinon, chaque montant cherche parmi les encaissements cheque pas encore rapproches est rapporte comme 'a confirmer une fois le releve importe', jamais comme certain. Rapporte toujours les cheques non resolus (nonIdentifies) sans les cacher. La piece jointe est automatiquement archivee comme piece justificative (documentArchive dans le resultat, consultable ensuite dans Tresorerie) : dis-le a l'utilisateur, mais n'en fais pas une condition - l'archivage a lieu meme si l'identification echoue.",
     input_schema: {
       type: "object",
       properties: {
@@ -998,7 +999,26 @@ async function executerOutil(
       if (!dateBrute || Number.isNaN(date.getTime())) return { erreur: "date illisible (attendu AAAA-MM-JJ)." };
       const montantTotal = typeof params.montantTotal === "number" ? params.montantTotal : undefined;
       const montants = Array.isArray(params.montants) ? params.montants.filter((m): m is number => typeof m === "number") : undefined;
-      return identifierClientsRemiseCheques(prisma, { date, montantTotal, montants });
+      const resultat = await identifierClientsRemiseCheques(prisma, { date, montantTotal, montants });
+
+      // Demande explicite de l'utilisateur (decembre 2026) : conserver la
+      // photo/PDF comme piece justificative pour le comptable, meme si
+      // l'identification elle-meme echoue (ambigu/sans correspondance) -
+      // archivage et identification sont deux choses distinctes.
+      let documentArchive: { id: string; nouveau: boolean } | undefined;
+      if (pieceJointe) {
+        const { document, nouveau } = await enregistrerDocumentRemiseCheques(prisma, {
+          buffer: Buffer.from(pieceJointe.donneesBase64, "base64"),
+          mimeType: pieceJointe.mimeType,
+          nomFichier: pieceJointe.nomFichier,
+          dateRemise: date,
+          montantTotal: montantTotal ?? (montants && montants.length > 0 ? montants.reduce((a, b) => a + b, 0) : undefined),
+          nombreCheques: montants?.length,
+          mouvementBancaireId: resultat.mouvementBancaireId,
+        });
+        documentArchive = { id: document.id, nouveau };
+      }
+      return { ...resultat, documentArchive };
     }
 
     case "memoriser_decision": {
@@ -2139,7 +2159,9 @@ cheque trouve, indique le client, la facture, le montant ET le taux de \
 TVA (tauxTvaApprox, ex. "10%" ou \
 "20%") - utile au comptable pour l'ecriture. Si tauxTvaApprox est absent \
 (null), dis que le taux n'a pas pu etre determine plutot que d'en \
-inventer un.
+inventer un. La photo/PDF est aussi archivee automatiquement (piece \
+justificative, consultable ensuite dans Tresorerie > Mouvements) : \
+mentionne-le dans ta reponse.
 
 Generation de fichiers (outil generer_document_pdf, demande explicite \
 "fais-moi un fichier/un document/une lettre...") : c'est a toi de \
@@ -2262,6 +2284,9 @@ export async function repondreMorgane(
       if (bloc.type === "tool_use") {
         const resultat = await executerOutil(prisma, bloc.name, bloc.input, pieceJointe);
         if (pieceJointe && indicateurs && bloc.name === "classer_document_recu" && (resultat as { ok?: boolean })?.ok === true) {
+          indicateurs.pieceJointeTraitee = true;
+        }
+        if (pieceJointe && indicateurs && bloc.name === "identifier_clients_remise_cheques" && (resultat as { documentArchive?: unknown })?.documentArchive) {
           indicateurs.pieceJointeTraitee = true;
         }
         resultatsOutils.push({ type: "tool_result", tool_use_id: bloc.id, content: JSON.stringify(resultat) });

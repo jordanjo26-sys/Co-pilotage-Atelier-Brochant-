@@ -988,7 +988,7 @@ function libelleCible(cible) {
 }
 
 function construireDetailMouvementHtml(detail, candidats) {
-  const { mouvement, cibles, historique } = detail;
+  const { mouvement, cibles, historique, encaissements = [], remisesDocuments = [] } = detail;
   const cibleLignes = cibles.length
     ? cibles
         .map(
@@ -1037,11 +1037,49 @@ function construireDetailMouvementHtml(detail, candidats) {
       </div>`;
   }
 
+  // Demande explicite de l'utilisateur (decembre 2026) : pour une remise CB/
+  // cheques/virement rapprochee, savoir directement ici a quel client et
+  // quelle facture correspond chaque encaissement (plus seulement
+  // date+montant+mode) - jusqu'ici invisible (cibles ne couvre que les
+  // factures fournisseur, jamais les encaissements clients).
+  const encaissementsHtml = encaissements.length
+    ? `<div class="rapprochement-detail-section">
+      <h4>Clients rapprochés</h4>
+      ${encaissements
+        .map(
+          (e) => `
+      <div class="rapprochement-detail-cible">
+        <span>${echapper(e.clientNom)} — ${echapper(e.factureReference)}</span>
+        <span class="badge badge-ok">${fmtMontant(e.montant)}</span>
+        <span class="aide-inline">${echapper(fmtDate(e.date))} · TVA ${e.tauxTvaApprox ? echapper(e.tauxTvaApprox) : "non déterminée"}</span>
+      </div>`
+        )
+        .join("")}
+    </div>`
+    : "";
+
+  // Photo/PDF de la remise de cheques archivee (voir
+  // identifier_clients_remise_cheques, morgane.ts) - piece justificative
+  // consultable directement depuis le mouvement bancaire correspondant.
+  const remisesDocumentsHtml = remisesDocuments.length
+    ? `<div class="rapprochement-detail-section">
+      <h4>Pièce jointe</h4>
+      ${remisesDocuments
+        .map(
+          (d) =>
+            `<p class="aide-inline">📎 <a href="/api/remises-cheques/${d.id}/document" target="_blank" rel="noopener">${echapper(d.fichierNom)}</a> — envoyée le ${echapper(fmtDate(d.createdAt))}</p>`
+        )
+        .join("")}
+    </div>`
+    : "";
+
   return `
     <div class="rapprochement-detail-section">
       <h4>Factures rattachées</h4>
       ${cibleLignes}
     </div>
+    ${encaissementsHtml}
+    ${remisesDocumentsHtml}
     <div class="rapprochement-detail-section">
       <h4>Historique</h4>
       ${historiqueLignes}

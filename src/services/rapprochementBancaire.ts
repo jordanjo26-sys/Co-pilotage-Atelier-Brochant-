@@ -1211,14 +1211,32 @@ export async function obtenirDetailMouvement(prisma: PrismaClient, mouvementId: 
   const archiveIds = lignes.filter((l) => l.cibleType === "archive_comptable").map((l) => l.cibleId);
   const documentIds = lignes.filter((l) => l.cibleType === "document_fournisseur").map((l) => l.cibleId);
 
-  const [archivesLiees, documentsLiees, archivesSimples, documentsSimples, payouts, encaissements] = await Promise.all([
+  const [archivesLiees, documentsLiees, archivesSimples, documentsSimples, payouts, encaissementsBruts, remisesDocuments] = await Promise.all([
     archiveIds.length > 0 ? prisma.archiveComptable.findMany({ where: { id: { in: archiveIds } } }) : Promise.resolve([]),
     documentIds.length > 0 ? prisma.documentFournisseur.findMany({ where: { id: { in: documentIds } } }) : Promise.resolve([]),
     prisma.archiveComptable.findMany({ where: { mouvementBancaireId: mouvementId } }),
     prisma.documentFournisseur.findMany({ where: { mouvementBancaireId: mouvementId } }),
     prisma.payout.findMany({ where: { mouvementBancaireId: mouvementId } }),
-    prisma.encaissement.findMany({ where: { mouvementBancaireId: mouvementId } }),
+    // Demande explicite de l'utilisateur (decembre 2026) : afficher le
+    // client/la facture/le taux de TVA a cote de chaque cheque/carte
+    // rapproche, pas seulement date+montant+mode (voir identifierClientsRemiseCheques
+    // pour le meme calcul de taux).
+    prisma.encaissement.findMany({ where: { mouvementBancaireId: mouvementId }, include: { facture: true } }),
+    // Photo/PDF de remise de cheques archivee pour ce mouvement, si une
+    // correspondance a deja ete faite (voir remisesChequesDocuments.ts).
+    prisma.remiseChequesDocument.findMany({ where: { mouvementBancaireId: mouvementId } }),
   ]);
+
+  const encaissements = encaissementsBruts.map((e) => ({
+    id: e.id,
+    date: e.date,
+    montant: e.montant,
+    mode: e.mode,
+    note: e.note,
+    clientNom: e.facture.clientNom,
+    factureReference: e.facture.reference,
+    tauxTvaApprox: calculerTauxTvaApprox(e.facture.montantHT, e.facture.montantTTC),
+  }));
 
   const cibles = [
     ...lignes.map((l) => ({
@@ -1238,7 +1256,7 @@ export async function obtenirDetailMouvement(prisma: PrismaClient, mouvementId: 
       .map((d) => ({ origine: "auto_exact", cibleType: "document_fournisseur" as const, cibleId: d.id, montantAffecte: d.montantTTC ?? 0, detail: d })),
   ];
 
-  return { mouvement, cibles, payouts, encaissements, historique };
+  return { mouvement, cibles, payouts, encaissements, remisesDocuments, historique };
 }
 
 /**

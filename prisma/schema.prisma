@@ -389,6 +389,31 @@ model MouvementBancaire {
   createdAt           DateTime     @default(now())
 }
 
+// Photocopie du bordereau de remise de cheques (et/ou des cheques
+// eux-memes) envoyee par l'utilisateur a Morgane - demande explicite de
+// l'utilisateur (decembre 2026) : conserver la piece justificative pour le
+// comptable, au meme titre que les factures fournisseur scannees (voir
+// documentsScannes.ts). Un client regle une facture, ce n'est pas un
+// DocumentFournisseur (fournisseurs) : modele dedie plutot que de
+// detourner ce dernier. Peut etre envoyee AVANT meme que le releve
+// bancaire ne soit importe (voir identifierClientsRemiseCheques) :
+// mouvementBancaireId reste alors null jusqu'a ce qu'une remise
+// correspondante soit reellement rapprochee.
+model RemiseChequesDocument {
+  id                  String   @id @default(cuid())
+  dateRemise          DateTime
+  montantTotal        Float?
+  nombreCheques       Int?
+  fichierNom          String
+  cheminFichier       String
+  mimeType            String
+  hashFichier         String   @unique
+  // Pas une vraie relation Prisma, meme principe que les autres
+  // mouvementBancaireId du fichier (DocumentFournisseur, Encaissement...).
+  mouvementBancaireId String?
+  createdAt           DateTime @default(now())
+}
+
 // Lien enrichi mouvement <-> facture(s) fournisseur (ArchiveComptable ou
 // DocumentFournisseur), avec montant affecte - necessaire pour un reglement
 // PARTIEL (le mouvement ne couvre qu'une partie de la facture) ou un

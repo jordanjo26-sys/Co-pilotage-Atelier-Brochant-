@@ -85,6 +85,7 @@ import {
   obtenirDetailMouvement,
   obtenirCandidatsMouvement,
 } from "../services/rapprochementBancaire";
+import { listerDocumentsRemiseCheques } from "../services/remisesChequesDocuments";
 import { obtenirStatutMoisBancaire, validerMoisComptable, invaliderMoisComptable } from "../services/suiviMensuel";
 import { synchroniserStripe, stripeEstConnecte, derniereSynchroStripe, verifierConnexionStripe } from "../services/stripeSync";
 import { synchroniserSynec, synecEstConfigure, derniereSynchroSynec, verifierConnexionSynec, CHEMIN_CAPTURE_ECHEC } from "../services/synecSync";
@@ -648,6 +649,28 @@ export function buildRouter(prisma: PrismaClient): Router {
       res.json(await obtenirCandidatsMouvement(prisma, req.params.id));
     } catch (err) {
       res.status(404).json({ erreur: (err as Error).message });
+    }
+  });
+
+  // Photos/PDF de remises de cheques archivees (voir
+  // identifier_clients_remise_cheques, morgane.ts) - demande explicite de
+  // l'utilisateur : les retrouver comme piece justificative pour le
+  // comptable, meme avant que le releve bancaire ne soit importe (le
+  // mouvementBancaireId peut donc etre absent).
+  router.get("/remises-cheques", async (_req, res) => {
+    res.json(await listerDocumentsRemiseCheques(prisma));
+  });
+
+  router.get("/remises-cheques/:id/document", async (req, res) => {
+    const document = await prisma.remiseChequesDocument.findUnique({ where: { id: req.params.id } });
+    if (!document) return res.status(404).json({ erreur: "Document introuvable." });
+    try {
+      const donnees = await fs.readFile(document.cheminFichier);
+      res.setHeader("Content-Type", document.mimeType);
+      res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(document.fichierNom)}"`);
+      res.send(donnees);
+    } catch {
+      res.status(404).json({ erreur: "Fichier introuvable sur le serveur." });
     }
   });
 
