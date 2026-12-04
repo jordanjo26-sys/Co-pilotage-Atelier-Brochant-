@@ -827,6 +827,153 @@ export async function executerRapprochementBancaire(prisma: PrismaClient): Promi
   return resultat;
 }
 
+// --- Identification manuelle d'une remise de cheques (photo envoyee a Morgane) ---
+//
+// Demande explicite de l'utilisateur (decembre 2026) : pouvoir envoyer une
+// photo de remise de cheques (bordereau de depot, ou les cheques eux-memes)
+// et savoir immediatement a quels clients ils correspondent, pour repondre
+// aux demandes de rapprochement du comptable sans devoir fouiller dans
+// l'ecran Tresorerie. Reutilise exactement le meme moteur
+// (rechercherSousEnsemblesExacts, memes fenetres de dates que le
+// rapprochement automatique ci-dessus) plutot qu'une logique separee - la
+// seule difference est que cet appel peut se faire AVANT meme que le releve
+// bancaire ne soit importe (le mouvement "REMISE CHEQUES" n'existe pas
+// encore) : dans ce cas rien n'est persiste, seule une reponse informative
+// est renvoyee (le rapprochement reel se fera, comme d'habitude, au prochain
+// import de releve).
+export interface ClientRemiseCheques {
+  encaissementId: string;
+  factureReference: string;
+  clientNom: string;
+  montant: number;
+  date: Date | null;
+}
+
+export interface ResultatIdentificationRemiseCheques {
+  statut: "rapproche_existant" | "trouve" | "ambigu" | "sans_correspondance";
+  mouvementBancaireId?: string;
+  clients: ClientRemiseCheques[];
+  message: string;
+}
+
+export async function identifierClientsRemiseCheques(
+  prisma: PrismaClient,
+  params: { date: Date; montantTotal?: number }
+): Promise<ResultatIdentificationRemiseCheques> {
+  const LIBELLE_REMISE_CHEQUES = /^REMISE CHEQUES|^REM CHQ/i;
+  const dateMin = new Date(params.date.getTime() - FENETRE_JOURS_REMISE_CHEQUES_AVANT * 24 * 60 * 60 * 1000);
+  const dateMax = new Date(params.date.getTime() + FENETRE_JOURS_REMISE_CHEQUES_APRES * 24 * 60 * 60 * 1000);
+
+  // 1. Un mouvement "REMISE CHEQUES" deja rapproche pres de cette date ?
+  //    Le plus fiable : ses encaissements lies sont deja la bonne reponse.
+  //    La fenetre de date etant tres large (jusqu'a 90 jours), plusieurs
+  //    remises deja rapprochees peuvent s'y trouver : le montant (quand
+  //    connu) les departage ; sans montant, un candidat unique suffit mais
+  //    plusieurs restent ambigus - jamais de choix au hasard (section 14).
+  const mouvementsCandidats = await prisma.mouvementBancaire.findMany({
+    where: { date: { gte: dateMin, lte: dateMax } },
+  });
+  const remisesDejaRapprochees = mouvementsCandidats.filter(
+    (m) => LIBELLE_REMISE_CHEQUES.test(m.libelle) && m.rapprochementStatut === "rapproche"
+  );
+
+  let remiseDejaRapprochee: (typeof remisesDejaRapprochees)[number] | undefined;
+  if (typeof params.montantTotal === "number" && params.montantTotal > 0) {
+    const cibleCentimes = Math.round(params.montantTotal * 100);
+    const correspondances = remisesDejaRapprochees.filter((m) => Math.round(m.montant * 100) === cibleCentimes);
+    if (correspondances.length > 1) {
+      return {
+        statut: "ambigu",
+        clients: [],
+        message: `Plusieurs remises déjà rapprochées valent exactement ${params.montantTotal.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")} : impossible de déterminer laquelle sans ambiguïté.`,
+      };
+    }
+    remiseDejaRapprochee = correspondances[0];
+  } else if (remisesDejaRapprochees.length === 1) {
+    remiseDejaRapprochee = remisesDejaRapprochees[0];
+  } else if (remisesDejaRapprochees.length > 1) {
+    return {
+      statut: "ambigu",
+      clients: [],
+      message: `Plusieurs remises déjà rapprochées existent autour du ${params.date.toLocaleDateString("fr-FR")} : donne le montant total pour les départager.`,
+    };
+  }
+
+  if (remiseDejaRapprochee) {
+    const encaissements = await prisma.encaissement.findMany({
+      where: { mouvementBancaireId: remiseDejaRapprochee.id },
+      include: { facture: true },
+    });
+    const clients = encaissements.map((e) => ({
+      encaissementId: e.id,
+      factureReference: e.facture.reference,
+      clientNom: e.facture.clientNom,
+      montant: e.montant,
+      date: e.date,
+    }));
+    return {
+      statut: "rapproche_existant",
+      mouvementBancaireId: remiseDejaRapprochee.id,
+      clients,
+      message: `Remise du ${remiseDejaRapprochee.date.toLocaleDateString("fr-FR")} déjà rapprochée : ${clients.length} chèque(s).`,
+    };
+  }
+
+  // 2. Pas (encore) de mouvement bancaire rapproche : recherche ad hoc par
+  //    sous-ensemble exact parmi les encaissements cheque pas encore
+  //    affectes, sans jamais rien persister (voir commentaire d'en-tete).
+  if (typeof params.montantTotal !== "number" || params.montantTotal <= 0) {
+    return {
+      statut: "sans_correspondance",
+      clients: [],
+      message: "Montant total de la remise inconnu : impossible de chercher une correspondance sans ce montant.",
+    };
+  }
+
+  const encaissementsCheque = await prisma.encaissement.findMany({
+    where: { mode: "Chèque", mouvementBancaireId: null, date: { not: null } },
+    include: { facture: true },
+  });
+  const candidats = encaissementsCheque.filter((e) => {
+    if (!e.date) return false;
+    const diffJours = (e.date.getTime() - params.date.getTime()) / (1000 * 60 * 60 * 24);
+    return diffJours <= FENETRE_JOURS_REMISE_CHEQUES_APRES && diffJours >= -FENETRE_JOURS_REMISE_CHEQUES_AVANT;
+  });
+
+  const sousEnsembles = rechercherSousEnsemblesExacts(
+    candidats.map((e) => ({ item: e, montant: e.montant })),
+    Math.round(params.montantTotal * 100)
+  );
+
+  if (sousEnsembles === null || sousEnsembles.length === 0) {
+    return {
+      statut: "sans_correspondance",
+      clients: [],
+      message: `Aucun groupe d'encaissements chèque non rapprochés n'égale exactement ${params.montantTotal.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")}.`,
+    };
+  }
+  if (sousEnsembles.length > 1) {
+    return {
+      statut: "ambigu",
+      clients: [],
+      message: `Plusieurs combinaisons d'encaissements égalent exactement ${params.montantTotal.toFixed(2)} € : impossible de déterminer laquelle sans ambiguïté.`,
+    };
+  }
+
+  const clients = sousEnsembles[0].map((e) => ({
+    encaissementId: e.id,
+    factureReference: e.facture.reference,
+    clientNom: e.facture.clientNom,
+    montant: e.montant,
+    date: e.date,
+  }));
+  return {
+    statut: "trouve",
+    clients,
+    message: `${clients.length} chèque(s) identifié(s) pour un total de ${params.montantTotal.toFixed(2)} € (à confirmer une fois le relevé bancaire importé).`,
+  };
+}
+
 // --- Validation/annulation manuelle, detail, candidats ---------------------
 //
 // Complements au moteur automatique ci-dessus (section "Rapprochement

@@ -604,6 +604,85 @@ test("rapprochement bancaire : remises de cheques (REMISE CHEQUES/REM CHQ) <-> e
   await prisma.$disconnect();
 });
 
+// Demande explicite de l'utilisateur (decembre 2026) : identifier a quel(s)
+// client(s) correspond une remise de cheques a partir d'une simple photo
+// (bordereau ou cheques), sans attendre que le releve bancaire soit importe
+// et rapproche - voir identifierClientsRemiseCheques dans
+// rapprochementBancaire.ts.
+test("identifierClientsRemiseCheques : remise deja rapprochee, trouvee par sous-ensemble, ambigue, sans correspondance", async (t) => {
+  const { PrismaClient } = await import("@prisma/client");
+  const { executerRapprochementBancaire, identifierClientsRemiseCheques } = await import("../src/services/rapprochementBancaire");
+  const prisma = new PrismaClient();
+
+  async function facture(clientNom: string) {
+    return prisma.facture.create({
+      data: { reference: ref("fact"), clientNom, montantTTC: 1000, statut: "payee" },
+    });
+  }
+  async function encaissementCheque(factureId: string, date: Date, montant: number) {
+    return prisma.encaissement.create({ data: { factureId, date, montant, mode: "Chèque" } });
+  }
+
+  await t.test("remise deja rapprochee (releve importe) -> statut certain, clients lus sur les encaissements lies", async () => {
+    const f1 = await facture("Dupont SARL");
+    const f2 = await facture("Martin Plomberie");
+    await encaissementCheque(f1.id, new Date("2026-09-01"), 1500);
+    await encaissementCheque(f2.id, new Date("2026-09-10"), 2500);
+    await prisma.mouvementBancaire.create({
+      data: {
+        date: new Date("2026-09-20"),
+        libelle: "REMISE CHEQUES 777",
+        debit: 0,
+        credit: 4000,
+        montant: 4000,
+        hashLigne: ref("hash-identif"),
+      },
+    });
+    await executerRapprochementBancaire(prisma); // rapproche reellement la remise ci-dessus
+
+    const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2026-09-20") });
+    assert.equal(resultat.statut, "rapproche_existant");
+    assert.equal(resultat.clients.length, 2);
+    const noms = resultat.clients.map((c) => c.clientNom).sort();
+    assert.deepEqual(noms, ["Dupont SARL", "Martin Plomberie"]);
+  });
+
+  await t.test("pas encore de releve importe, un seul sous-ensemble exact -> trouve (a confirmer)", async () => {
+    const f1 = await facture("Durand Electricite");
+    await encaissementCheque(f1.id, new Date("2026-10-05"), 777.77);
+
+    const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2026-10-15"), montantTotal: 777.77 });
+    assert.equal(resultat.statut, "trouve");
+    assert.equal(resultat.clients.length, 1);
+    assert.equal(resultat.clients[0].clientNom, "Durand Electricite");
+  });
+
+  await t.test("deux combinaisons possibles au meme montant -> ambigu, aucun client rendu", async () => {
+    const f1 = await facture("Client A");
+    const f2 = await facture("Client B");
+    await encaissementCheque(f1.id, new Date("2026-11-01"), 300);
+    await encaissementCheque(f2.id, new Date("2026-11-02"), 300);
+
+    const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2026-11-10"), montantTotal: 300 });
+    assert.equal(resultat.statut, "ambigu");
+    assert.equal(resultat.clients.length, 0);
+  });
+
+  await t.test("aucun encaissement a la bonne somme -> sans_correspondance", async () => {
+    const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2026-12-01"), montantTotal: 123456.78 });
+    assert.equal(resultat.statut, "sans_correspondance");
+    assert.equal(resultat.clients.length, 0);
+  });
+
+  await t.test("montant total inconnu et aucune remise deja rapprochee -> sans_correspondance explicite", async () => {
+    const resultat = await identifierClientsRemiseCheques(prisma, { date: new Date("2027-01-01") });
+    assert.equal(resultat.statut, "sans_correspondance");
+    assert.match(resultat.message, /montant total/i);
+  });
+
+  await prisma.$disconnect();
+});
+
 // Demande explicite de l'utilisateur : le nom affiche sur le releve
 // ("Ethan Zerbib") ne correspond pas toujours au nom du client/fournisseur
 // dans nos donnees ("LM Débouchage") - jamais de recherche par nom, donc,

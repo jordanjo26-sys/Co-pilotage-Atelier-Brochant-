@@ -6,7 +6,7 @@ import { construireRecapQuotidien, envoyerRecapQuotidien } from "./dailyRecap";
 import { synchroniserGmail } from "./gmailSync";
 import { listerFacturesARelancer, envoyerRelance } from "./relances";
 import { listerFournisseurs } from "./fournisseurs";
-import { executerRapprochementBancaire } from "./rapprochementBancaire";
+import { executerRapprochementBancaire, identifierClientsRemiseCheques } from "./rapprochementBancaire";
 import { synchroniserStripe, stripeEstConnecte } from "./stripeSync";
 import { enregistrerDecision, listerDecisions, TypeDecision } from "./decisions";
 import { logEvenement } from "./journalService";
@@ -191,6 +191,19 @@ const OUTILS: Anthropic.Tool[] = [
     description:
       "Relance le rapprochement automatique des payouts Stripe avec les mouvements bancaires (section 5) et indique combien ont ete rapproches, restent ambigus (plusieurs mouvements candidats) ou sans mouvement correspondant. Ecriture purement interne, sans impact externe.",
     input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "identifier_clients_remise_cheques",
+    description:
+      "Identifie a quel(s) client(s) correspond une remise de cheques, a partir d'une photo envoyee par l'utilisateur (bordereau de remise de la banque, ou les cheques eux-memes avant depot) : regarde la piece jointe et lis-y toi-meme la date de la remise et son montant total (addition des cheques si besoin), puis appelle cet outil avec ces valeurs - ne demande jamais a l'utilisateur de les retaper s'ils sont lisibles sur la photo. Si un mouvement bancaire 'REMISE CHEQUES' correspondant a deja ete rapproche automatiquement, la reponse est immediate et certaine. Sinon, une recherche est faite sur les encaissements cheque pas encore rapproches : une correspondance exacte et unique est rapportee comme 'a confirmer une fois le releve importe', jamais comme certaine. Si rien ne correspond ou si plusieurs combinaisons collent au meme montant, le dis clairement a l'utilisateur plutot que de deviner.",
+    input_schema: {
+      type: "object",
+      properties: {
+        date: { type: "string", description: "Date de la remise (bordereau), format AAAA-MM-JJ, lue sur la photo." },
+        montantTotal: { type: "number", description: "Montant total de la remise en euros (somme des cheques), lu ou calcule depuis la photo. Omettre seulement s'il est vraiment illisible." },
+      },
+      required: ["date"],
+    },
   },
   {
     name: "memoriser_decision",
@@ -969,6 +982,14 @@ async function executerOutil(
 
     case "verifier_rapprochement_bancaire":
       return executerRapprochementBancaire(prisma);
+
+    case "identifier_clients_remise_cheques": {
+      const dateBrute = typeof params.date === "string" ? params.date : "";
+      const date = new Date(dateBrute);
+      if (!dateBrute || Number.isNaN(date.getTime())) return { erreur: "date illisible (attendu AAAA-MM-JJ)." };
+      const montantTotal = typeof params.montantTotal === "number" ? params.montantTotal : undefined;
+      return identifierClientsRemiseCheques(prisma, { date, montantTotal });
+    }
 
     case "memoriser_decision": {
       const type = params.type;
@@ -2088,6 +2109,19 @@ mauvaise lecture enverrait le document au mauvais fournisseur). La piece \
 jointe n'existe que pour CE message : si l'utilisateur en reparle plus \
 tard dans la conversation sans la renvoyer, tu ne la vois plus - dis-le \
 plutot que de pretendre t'en souvenir.
+
+Remise de cheques (outil identifier_clients_remise_cheques) : si \
+l'utilisateur envoie une photo d'un bordereau de remise de cheques ou des \
+cheques eux-memes en demandant a quel(s) client(s) ca correspond (utile \
+pour les rapprochements que lui demande son comptable), lis toi-meme sur \
+la photo la date de la remise et le montant total (additionne les cheques \
+si le total n'est pas ecrit), puis appelle l'outil avec ces valeurs - ne \
+redemande pas a l'utilisateur de retaper ce que tu peux lire. Rapporte le \
+resultat tel quel : une correspondance deja rapprochee est certaine, une \
+correspondance trouvee par recherche est "a confirmer une fois le releve \
+importe", et une absence de correspondance ou une ambiguite (plusieurs \
+combinaisons possibles) doit etre dite clairement, jamais masquee par une \
+reponse qui sonne certaine.
 
 Generation de fichiers (outil generer_document_pdf, demande explicite \
 "fais-moi un fichier/un document/une lettre...") : c'est a toi de \
