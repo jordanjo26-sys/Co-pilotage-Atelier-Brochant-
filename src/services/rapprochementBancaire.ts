@@ -868,18 +868,33 @@ function calculerTauxTvaApprox(montantHT: number | null | undefined, montantTTC:
   return standard !== undefined ? `${standard}%` : null;
 }
 
+// Demande explicite de l'utilisateur (un vrai bordereau BRED/Banque
+// Populaire en main, decembre 2026) : le bordereau de remise liste en
+// realite TOUJOURS le montant de chaque cheque individuellement (pas
+// seulement le total) - c'est donc le cas normal, bien plus fiable qu'un
+// simple total global : chaque montant est cherche SEUL (egalite exacte),
+// jamais par sous-ensemble sur le tout, pour qu'un cheque sans
+// correspondance ou ambigu n'empeche jamais de resoudre les autres.
+export interface ChequeNonIdentifie {
+  montant: number;
+  raison: "ambigu" | "sans_correspondance";
+}
+
 export interface ResultatIdentificationRemiseCheques {
-  statut: "rapproche_existant" | "trouve" | "ambigu" | "sans_correspondance";
+  statut: "rapproche_existant" | "trouve" | "partiel" | "ambigu" | "sans_correspondance";
   mouvementBancaireId?: string;
   clients: ClientRemiseCheques[];
+  nonIdentifies: ChequeNonIdentifie[];
   message: string;
 }
 
 export async function identifierClientsRemiseCheques(
   prisma: PrismaClient,
-  params: { date: Date; montantTotal?: number }
+  params: { date: Date; montantTotal?: number; montants?: number[] }
 ): Promise<ResultatIdentificationRemiseCheques> {
   const LIBELLE_REMISE_CHEQUES = /^REMISE CHEQUES|^REM CHQ/i;
+  const montantTotalEffectif =
+    params.montantTotal ?? (params.montants && params.montants.length > 0 ? params.montants.reduce((a, b) => a + b, 0) : undefined);
   const dateMin = new Date(params.date.getTime() - FENETRE_JOURS_REMISE_CHEQUES_AVANT * 24 * 60 * 60 * 1000);
   const dateMax = new Date(params.date.getTime() + FENETRE_JOURS_REMISE_CHEQUES_APRES * 24 * 60 * 60 * 1000);
 
@@ -897,14 +912,15 @@ export async function identifierClientsRemiseCheques(
   );
 
   let remiseDejaRapprochee: (typeof remisesDejaRapprochees)[number] | undefined;
-  if (typeof params.montantTotal === "number" && params.montantTotal > 0) {
-    const cibleCentimes = Math.round(params.montantTotal * 100);
+  if (typeof montantTotalEffectif === "number" && montantTotalEffectif > 0) {
+    const cibleCentimes = Math.round(montantTotalEffectif * 100);
     const correspondances = remisesDejaRapprochees.filter((m) => Math.round(m.montant * 100) === cibleCentimes);
     if (correspondances.length > 1) {
       return {
         statut: "ambigu",
         clients: [],
-        message: `Plusieurs remises déjà rapprochées valent exactement ${params.montantTotal.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")} : impossible de déterminer laquelle sans ambiguïté.`,
+        nonIdentifies: [],
+        message: `Plusieurs remises déjà rapprochées valent exactement ${montantTotalEffectif.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")} : impossible de déterminer laquelle sans ambiguïté.`,
       };
     }
     remiseDejaRapprochee = correspondances[0];
@@ -914,6 +930,7 @@ export async function identifierClientsRemiseCheques(
     return {
       statut: "ambigu",
       clients: [],
+      nonIdentifies: [],
       message: `Plusieurs remises déjà rapprochées existent autour du ${params.date.toLocaleDateString("fr-FR")} : donne le montant total pour les départager.`,
     };
   }
@@ -935,21 +952,14 @@ export async function identifierClientsRemiseCheques(
       statut: "rapproche_existant",
       mouvementBancaireId: remiseDejaRapprochee.id,
       clients,
+      nonIdentifies: [],
       message: `Remise du ${remiseDejaRapprochee.date.toLocaleDateString("fr-FR")} déjà rapprochée : ${clients.length} chèque(s).`,
     };
   }
 
-  // 2. Pas (encore) de mouvement bancaire rapproche : recherche ad hoc par
-  //    sous-ensemble exact parmi les encaissements cheque pas encore
-  //    affectes, sans jamais rien persister (voir commentaire d'en-tete).
-  if (typeof params.montantTotal !== "number" || params.montantTotal <= 0) {
-    return {
-      statut: "sans_correspondance",
-      clients: [],
-      message: "Montant total de la remise inconnu : impossible de chercher une correspondance sans ce montant.",
-    };
-  }
-
+  // 2. Pas (encore) de mouvement bancaire rapproche. Les encaissements
+  //    cheque disponibles (non encore rapproches) dans la fenetre de dates
+  //    sont communs aux deux approches ci-dessous.
   const encaissementsCheque = await prisma.encaissement.findMany({
     where: { mode: "Chèque", mouvementBancaireId: null, date: { not: null } },
     include: { facture: true },
@@ -960,23 +970,86 @@ export async function identifierClientsRemiseCheques(
     return diffJours <= FENETRE_JOURS_REMISE_CHEQUES_APRES && diffJours >= -FENETRE_JOURS_REMISE_CHEQUES_AVANT;
   });
 
+  // 2a. Montants individuels connus (cas normal : le bordereau de remise
+  //     liste toujours chaque cheque separement) : chaque montant est
+  //     cherche SEUL, par egalite exacte - un cheque non trouve ou ambigu
+  //     n'empeche jamais de resoudre les autres (jamais de sous-ensemble
+  //     global qui ferait tout echouer a cause d'un seul cheque).
+  if (params.montants && params.montants.length > 0) {
+    const consommes = new Set<string>();
+    const clients: ClientRemiseCheques[] = [];
+    const nonIdentifies: ChequeNonIdentifie[] = [];
+
+    for (const montant of params.montants) {
+      const cibleCentimes = Math.round(montant * 100);
+      const correspondances = candidats.filter((e) => !consommes.has(e.id) && Math.round(e.montant * 100) === cibleCentimes);
+      if (correspondances.length === 1) {
+        const e = correspondances[0];
+        consommes.add(e.id);
+        clients.push({
+          encaissementId: e.id,
+          factureReference: e.facture.reference,
+          clientNom: e.facture.clientNom,
+          montant: e.montant,
+          date: e.date,
+          tauxTvaApprox: calculerTauxTvaApprox(e.facture.montantHT, e.facture.montantTTC),
+        });
+      } else if (correspondances.length > 1) {
+        nonIdentifies.push({ montant, raison: "ambigu" });
+      } else {
+        nonIdentifies.push({ montant, raison: "sans_correspondance" });
+      }
+    }
+
+    const statut: ResultatIdentificationRemiseCheques["statut"] =
+      nonIdentifies.length === 0
+        ? "trouve"
+        : clients.length === 0
+          ? nonIdentifies.some((n) => n.raison === "ambigu")
+            ? "ambigu"
+            : "sans_correspondance"
+          : "partiel";
+    const message =
+      nonIdentifies.length === 0
+        ? `${clients.length} chèque(s) identifié(s) sur ${params.montants.length} (à confirmer une fois le relevé bancaire importé).`
+        : `${clients.length}/${params.montants.length} chèque(s) identifié(s) ; ${nonIdentifies.length} non résolu(s) (${nonIdentifies
+            .map((n) => `${n.montant.toFixed(2)} € : ${n.raison === "ambigu" ? "ambigu" : "sans correspondance"}`)
+            .join(", ")}).`;
+    return { statut, clients, nonIdentifies, message };
+  }
+
+  // 2b. Repli : seul le montant total est connu (bordereau illisible au
+  //     detail, ou cheques non individualises) - recherche par
+  //     sous-ensemble exact parmi les candidats, comme le moteur
+  //     automatique (rechercherSousEnsemblesExacts).
+  if (typeof montantTotalEffectif !== "number" || montantTotalEffectif <= 0) {
+    return {
+      statut: "sans_correspondance",
+      clients: [],
+      nonIdentifies: [],
+      message: "Montant total de la remise inconnu : impossible de chercher une correspondance sans ce montant.",
+    };
+  }
+
   const sousEnsembles = rechercherSousEnsemblesExacts(
     candidats.map((e) => ({ item: e, montant: e.montant })),
-    Math.round(params.montantTotal * 100)
+    Math.round(montantTotalEffectif * 100)
   );
 
   if (sousEnsembles === null || sousEnsembles.length === 0) {
     return {
       statut: "sans_correspondance",
       clients: [],
-      message: `Aucun groupe d'encaissements chèque non rapprochés n'égale exactement ${params.montantTotal.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")}.`,
+      nonIdentifies: [],
+      message: `Aucun groupe d'encaissements chèque non rapprochés n'égale exactement ${montantTotalEffectif.toFixed(2)} € autour du ${params.date.toLocaleDateString("fr-FR")}.`,
     };
   }
   if (sousEnsembles.length > 1) {
     return {
       statut: "ambigu",
       clients: [],
-      message: `Plusieurs combinaisons d'encaissements égalent exactement ${params.montantTotal.toFixed(2)} € : impossible de déterminer laquelle sans ambiguïté.`,
+      nonIdentifies: [],
+      message: `Plusieurs combinaisons d'encaissements égalent exactement ${montantTotalEffectif.toFixed(2)} € : impossible de déterminer laquelle sans ambiguïté.`,
     };
   }
 
@@ -991,7 +1064,8 @@ export async function identifierClientsRemiseCheques(
   return {
     statut: "trouve",
     clients,
-    message: `${clients.length} chèque(s) identifié(s) pour un total de ${params.montantTotal.toFixed(2)} € (à confirmer une fois le relevé bancaire importé).`,
+    nonIdentifies: [],
+    message: `${clients.length} chèque(s) identifié(s) pour un total de ${montantTotalEffectif.toFixed(2)} € (à confirmer une fois le relevé bancaire importé).`,
   };
 }
 

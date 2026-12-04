@@ -663,6 +663,53 @@ test("identifierClientsRemiseCheques : remise deja rapprochee, trouvee par sous-
     assert.equal(resultat.clients[0].tauxTvaApprox, "20%");
   });
 
+  await t.test("montants individuels (bordereau detaille) : tous resolus -> trouve, un par un", async () => {
+    const f1 = await facture("Lefevre Chauffage");
+    const f2 = await facture("Bernard Serrurerie");
+    await encaissementCheque(f1.id, new Date("2026-10-20"), 598.68);
+    await encaissementCheque(f2.id, new Date("2026-10-22"), 700);
+
+    const resultat = await identifierClientsRemiseCheques(prisma, {
+      date: new Date("2026-10-25"),
+      montants: [598.68, 700],
+    });
+    assert.equal(resultat.statut, "trouve");
+    assert.equal(resultat.clients.length, 2);
+    assert.equal(resultat.nonIdentifies.length, 0);
+    const noms = resultat.clients.map((c) => c.clientNom).sort();
+    assert.deepEqual(noms, ["Bernard Serrurerie", "Lefevre Chauffage"]);
+  });
+
+  await t.test("montants individuels : un cheque sans correspondance n'empeche pas de resoudre les autres -> partiel", async () => {
+    const f1 = await facture("Petit Plomberie");
+    await encaissementCheque(f1.id, new Date("2026-10-26"), 321.95);
+
+    const resultat = await identifierClientsRemiseCheques(prisma, {
+      date: new Date("2026-10-28"),
+      montants: [321.95, 999999.99],
+    });
+    assert.equal(resultat.statut, "partiel");
+    assert.equal(resultat.clients.length, 1);
+    assert.equal(resultat.clients[0].clientNom, "Petit Plomberie");
+    assert.equal(resultat.nonIdentifies.length, 1);
+    assert.deepEqual(resultat.nonIdentifies[0], { montant: 999999.99, raison: "sans_correspondance" });
+  });
+
+  await t.test("montants individuels : deux cheques au meme montant -> ce montant est ambigu, jamais associe au hasard", async () => {
+    const f1 = await facture("Client X");
+    const f2 = await facture("Client Y");
+    await encaissementCheque(f1.id, new Date("2026-10-29"), 220);
+    await encaissementCheque(f2.id, new Date("2026-10-30"), 220);
+
+    const resultat = await identifierClientsRemiseCheques(prisma, {
+      date: new Date("2026-11-03"),
+      montants: [220],
+    });
+    assert.equal(resultat.statut, "ambigu");
+    assert.equal(resultat.clients.length, 0);
+    assert.deepEqual(resultat.nonIdentifies, [{ montant: 220, raison: "ambigu" }]);
+  });
+
   await t.test("deux combinaisons possibles au meme montant -> ambigu, aucun client rendu", async () => {
     const f1 = await facture("Client A");
     const f2 = await facture("Client B");
