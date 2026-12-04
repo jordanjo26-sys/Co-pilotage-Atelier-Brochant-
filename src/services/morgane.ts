@@ -199,7 +199,11 @@ const OUTILS: Anthropic.Tool[] = [
     input_schema: {
       type: "object",
       properties: {
-        date: { type: "string", description: "Date de la remise (bordereau), format AAAA-MM-JJ, lue sur la photo." },
+        date: {
+          type: "string",
+          description:
+            "Date de la remise, format AAAA-MM-JJ. C'est la date du DEPOT a la banque, ecrite dans l'en-tete du bordereau (ex. 'le 04/12/2026 a 11:54', a cote du numero de remise) - PAS la date d'un cheque individuel ni la plus recente d'entre elles : un cheque peut dater de plusieurs semaines avant son depot. Cherche bien cette ligne d'en-tete avant d'appeler l'outil.",
+        },
         montants: {
           type: "array",
           items: { type: "number" },
