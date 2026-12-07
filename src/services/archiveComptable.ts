@@ -533,7 +533,15 @@ export async function listerArchivesComptables(prisma: PrismaClient, filtres: Fi
 
   const archives = await prisma.archiveComptable.findMany({
     where,
-    orderBy: [{ dateFacture: "desc" }, { createdAt: "desc" }],
+    // nulls: "last" explicite (sans quoi Postgres place par defaut les NULL
+    // en TETE d'un tri DESC) : une archive dont la date de facturation n'a
+    // pas pu etre extraite ("A completer") passait ainsi avant TOUTES les
+    // archives datees, meme les plus recentes - bug reel signale par
+    // l'utilisateur (decembre 2026, vue "Factures en cours" sur "Toutes les
+    // periodes" : rien que des lignes "A completer" en tete, dans un ordre
+    // sans rapport avec les dates, donnant l'impression que le tri/les
+    // regles de classement ne s'appliquaient plus).
+    orderBy: [{ dateFacture: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
   });
   return ajouterStatutRapprochement(prisma, archives);
 }
@@ -648,7 +656,8 @@ export function detecterDoublonsArchives(archives: { id: string; fournisseurNom:
  */
 export async function listerArchivesAVerifier(prisma: PrismaClient) {
   const toutes = await prisma.archiveComptable.findMany({
-    orderBy: [{ dateFacture: "desc" }, { createdAt: "desc" }],
+    // Meme correctif que listerArchivesComptables ci-dessus (nulls: "last").
+    orderBy: [{ dateFacture: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
   });
   const raisonsDoublons = detecterDoublonsArchives(toutes);
   const avecStatutRapprochement = await ajouterStatutRapprochement(prisma, toutes);
