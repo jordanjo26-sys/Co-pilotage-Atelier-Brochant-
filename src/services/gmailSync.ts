@@ -18,6 +18,7 @@ import {
 } from "./gmailClassify";
 import { classifierParIA, classifierImageParIA } from "./gmailClassifyIA";
 import { extraireChampsFacturePdf, extraireChampsFactureImage } from "./archiveComptableIA";
+import { envoyerNotificationPush } from "./pushNotifications";
 import { archiverFactureEnvoyeeDext } from "./archiveComptable";
 import { sha256Hex } from "./hash";
 import { logEvenement } from "./journalService";
@@ -591,8 +592,50 @@ export async function synchroniserGmail(prisma: PrismaClient, depuis?: Date): Pr
               : { montantHT: null, montantTTC: null, fournisseurNomIA: null };
           piecesAtraiter.push({ piece, type, donnees, hashFichier, numero, montantHT, montantTTC, fournisseurNomIA, classifiePar });
         } catch (err) {
-          resultat.erreurs.push(`${piece.nomFichier} : ${(err as Error).message}`);
-          messageEnErreur = true;
+          const messageErreur = (err as Error).message;
+          resultat.erreurs.push(`${piece.nomFichier} : ${messageErreur}`);
+          // "Insufficient Permission" sur la lecture d'UNE piece jointe
+          // precise (le reste du message/des autres messages continue de
+          // fonctionner normalement) est une erreur permanente cote
+          // Google pour cette piece - bug reel constate en production
+          // (decembre 2026) : faute de distinction ici, le meme message
+          // etait retente a l'identique toutes les 5 minutes, indefiniment
+          // (des dizaines de tentatives par jour), sans jamais etre
+          // resolu ni visible ailleurs qu'en lignes de Journal repetees -
+          // la facture qu'il contenait (JD Assainissement) n'a ainsi
+          // jamais atteint "Factures" ni Dext, signale par l'utilisateur.
+          // Remonte une anomalie visible et une notification push UNE
+          // seule fois, puis laisse ce message etre marque traite comme
+          // les autres (voir plus bas) : aucune raison de retenter
+          // eternellement un appel dont rien n'indique qu'il reussira un
+          // jour. Les autres erreurs (quota, reseau...) restent traitees
+          // comme avant (messageEnErreur bloque le marquage "traite" pour
+          // nouvelle tentative au prochain cycle).
+          if (/insufficient permission/i.test(messageErreur)) {
+            await prisma.anomalie.create({
+              data: {
+                type: "piece_jointe_gmail_inaccessible",
+                gravite: "moyenne",
+                preuves: JSON.stringify({
+                  messageId: ref.id,
+                  attachmentId: piece.attachmentId,
+                  fichier: piece.nomFichier,
+                  expediteur,
+                  sujet,
+                  erreur: messageErreur,
+                }),
+                actionProposee:
+                  "Ouvrir ce message directement dans Gmail pour recuperer la piece jointe a la main (le copilote n'a pas pu y acceder) ; si cela se reproduit souvent, reconnecter Gmail.",
+              },
+            });
+            await envoyerNotificationPush(prisma, {
+              titre: "Pièce jointe Gmail inaccessible",
+              corps: `${piece.nomFichier} (${expediteur}) : a traiter manuellement dans Gmail.`,
+              url: "/#systeme",
+            }).catch(() => {});
+          } else {
+            messageEnErreur = true;
+          }
         }
       }
 
