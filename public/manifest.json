@@ -2,7 +2,7 @@
   "name": "Copilote Atelier Brochant",
   "short_name": "Copilote",
   "description": "Gestion Atelier Brochant / France Dégorgement : factures, trésorerie, clients, planning.",
-  "start_url": "/accueil.html",
+  "start_url": "/pwa-login.html",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",

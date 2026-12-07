@@ -633,6 +633,38 @@ ${AUTH_BASIC_CONF}
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
 
+    # Amorce de l'app installee sur l'ecran d'accueil (PWA) : en mode
+    # autonome, iOS n'affiche jamais la fenetre de connexion native pour le
+    # mot de passe nginx (limitation reelle de WebKit, constatee en
+    # production decembre 2026 - l'icone installee tombait directement sur
+    # l'erreur 401 brute). manifest.json/sw.js/icones et le petit ecran de
+    # connexion pwa-login.html doivent donc rester accessibles sans ce mot
+    # de passe ; pwa-login.html verifie lui-meme les identifiants aupres de
+    # l'API protegee et les fait ensuite porter par le service worker sur
+    # chaque requete ulterieure (voir public/pwa-login.html, public/sw.js) -
+    # aucune des pages/donnees reelles de l'application n'est exposee ici.
+    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js)\$ {
+        auth_basic off;
+        proxy_pass http://copilote_app;
+        proxy_connect_timeout 2s;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location /icons/ {
+        auth_basic off;
+        proxy_pass http://copilote_app;
+        proxy_connect_timeout 2s;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
     # Photos/videos de publications Facebook/Instagram (module Reseaux
     # sociaux) : les serveurs de Meta qui vont chercher le media pour le
     # publier ne peuvent evidemment pas s'authentifier derriere le mot de

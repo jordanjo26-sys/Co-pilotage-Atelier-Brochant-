@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Copilote Atelier Brochant — Connexion</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#3E72CE" />
+  <link rel="icon" href="/logo.png" />
+  <!--
+    Amorce de l'app installee sur l'ecran d'accueil (PWA) : en mode
+    autonome, iOS n'affiche jamais la fenetre de connexion native pour le
+    mot de passe nginx qui protege le reste du site (limitation reelle de
+    WebKit, pas un bug applicatif - constatee en production decembre 2026).
+    Cette page reste donc volontairement autonome (CSS inline, aucune
+    dependance a /styles.css ni a l'API hors verification) : elle demande
+    une seule fois l'identifiant/mot de passe du site, les verifie aupres
+    de l'API deja protegee, puis les enregistre dans l'IndexedDB privee de
+    CET appareil (jamais dans un fichier recuperable, jamais transmis
+    ailleurs). Le service worker (voir sw.js) les relit ensuite depuis
+    cette meme IndexedDB pour les joindre automatiquement a chaque requete
+    suivante - la protection par mot de passe reste entiere, seule son
+    invite est deplacee ici une fois pour toutes sur cet appareil.
+  -->
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+      background: #F3F6FB;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #16213E;
+    }
+    .carte {
+      width: 100%;
+      max-width: 360px;
+      background: #FFFFFF;
+      border: 1px solid #E2E7F1;
+      border-radius: 16px;
+      padding: 28px 24px;
+      box-shadow: 0 2px 10px rgba(22, 33, 62, 0.06);
+    }
+    .marque { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .marque img { width: 40px; height: 40px; border-radius: 10px; }
+    .marque h1 { font-size: 16px; margin: 0; }
+    .marque p { font-size: 12px; margin: 2px 0 0; color: #78829C; }
+    label { display: block; font-size: 13px; color: #3D4A6B; margin-bottom: 14px; }
+    input {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 12px;
+      border: 1px solid #CBD3E3;
+      border-radius: 10px;
+      font-size: 16px;
+      background: #FFFFFF;
+      color: #16213E;
+    }
+    input:focus { outline: 2px solid #3E72CE; outline-offset: 1px; }
+    button {
+      width: 100%;
+      margin-top: 4px;
+      padding: 11px 12px;
+      border: none;
+      border-radius: 10px;
+      background: #3E72CE;
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.6; }
+    .erreur {
+      margin: 0 0 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #F7DEE3;
+      color: #C43B54;
+      font-size: 13px;
+    }
+    .patiente { text-align: center; color: #78829C; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="carte">
+    <div class="marque">
+      <img src="/logo-marque.png" alt="Atelier Brochant" />
+      <div>
+        <h1>Copilote Atelier Brochant</h1>
+        <p>Connexion à l'app</p>
+      </div>
+    </div>
+
+    <p id="patiente" class="patiente" hidden>Connexion en cours…</p>
+
+    <form id="formulaire-connexion">
+      <p id="erreur-connexion" class="erreur" hidden></p>
+      <label>
+        Identifiant
+        <input name="utilisateur" autocomplete="username" autocapitalize="off" autocorrect="off" required />
+      </label>
+      <label>
+        Mot de passe
+        <input name="motDePasse" type="password" autocomplete="current-password" required />
+      </label>
+      <button type="submit">Se connecter</button>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      var DB_NOM = "copilote-auth";
+      var MAGASIN = "creds";
+
+      function ouvrirBase() {
+        return new Promise(function (resoudre, rejeter) {
+          var requete = indexedDB.open(DB_NOM, 1);
+          requete.onupgradeneeded = function () {
+            requete.result.createObjectStore(MAGASIN);
+          };
+          requete.onsuccess = function () { resoudre(requete.result); };
+          requete.onerror = function () { rejeter(requete.error); };
+        });
+      }
+
+      function lireAutorisation() {
+        return ouvrirBase().then(function (base) {
+          return new Promise(function (resoudre, rejeter) {
+            var tx = base.transaction(MAGASIN, "readonly");
+            var requete = tx.objectStore(MAGASIN).get("authorization");
+            requete.onsuccess = function () { resoudre(requete.result || null); };
+            requete.onerror = function () { rejeter(requete.error); };
+          });
+        });
+      }
+
+      function ecrireAutorisation(valeur) {
+        return ouvrirBase().then(function (base) {
+          return new Promise(function (resoudre, rejeter) {
+            var tx = base.transaction(MAGASIN, "readwrite");
+            tx.objectStore(MAGASIN).put(valeur, "authorization");
+            tx.oncomplete = function () { resoudre(); };
+            tx.onerror = function () { rejeter(tx.error); };
+          });
+        });
+      }
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch(function () {});
+      }
+
+      var formulaire = document.getElementById("formulaire-connexion");
+      var erreur = document.getElementById("erreur-connexion");
+      var patiente = document.getElementById("patiente");
+
+      // Deja connecte sur cet appareil (IndexedDB non vide) : retour direct
+      // a l'app, jamais de formulaire affiche une deuxieme fois.
+      lireAutorisation()
+        .then(function (valeur) {
+          if (valeur) {
+            patiente.hidden = false;
+            formulaire.hidden = true;
+            location.replace("/accueil.html");
+          }
+        })
+        .catch(function () {});
+
+      formulaire.addEventListener("submit", function (evenement) {
+        evenement.preventDefault();
+        erreur.hidden = true;
+        var utilisateur = formulaire.utilisateur.value;
+        var motDePasse = formulaire.motDePasse.value;
+        var valeurAutorisation = "Basic " + btoa(utilisateur + ":" + motDePasse);
+        var bouton = formulaire.querySelector("button[type=submit]");
+        bouton.disabled = true;
+
+        fetch("/api/push/cle-publique", { headers: { Authorization: valeurAutorisation } })
+          .then(function (reponse) {
+            if (!reponse.ok) throw new Error("Identifiants incorrects.");
+            return ecrireAutorisation(valeurAutorisation);
+          })
+          .then(function () {
+            // Recharge cette page (toujours accessible sans mot de passe)
+            // plutot que d'aller directement sur /accueil.html : a la
+            // toute premiere connexion, le service worker vient tout juste
+            // de s'enregistrer et ne controle pas encore forcement cette
+            // page - la verification en haut de ce script, elle, s'execute
+            // sur une NOUVELLE navigation et redirigera alors vers
+            // /accueil.html une fois le service worker pret a joindre
+            // l'autorisation automatiquement.
+            location.reload();
+          })
+          .catch(function () {
+            erreur.textContent = "Identifiant ou mot de passe incorrect.";
+            erreur.hidden = false;
+            bouton.disabled = false;
+          });
+      });
+    })();
+  </script>
+</body>
+</html>
