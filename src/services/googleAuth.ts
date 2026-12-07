@@ -39,10 +39,20 @@ export const ADS_SCOPE = "https://www.googleapis.com/auth/adwords";
 //      rattachee a ce compte a ce jour.
 export const BUSINESS_PROFILE_SCOPE = "https://www.googleapis.com/auth/business.manage";
 
+// gmail.labels permet de gerer les etiquettes elles-memes (creer,
+// renommer...) mais PAS d'en appliquer une a un message existant - cela
+// necessite gmail.modify. Bug reel constate en production (decembre 2026,
+// voir gmailSync.ts) : gmail.users.messages.modify echouait avec
+// "Insufficient Permission" faute de ce scope, ce qui empechait meme
+// l'enregistrement de la facture avant le correctif associe. Une connexion
+// Gmail etablie avant cet ajout ne l'a pas : il faut se reconnecter via
+// /auth/google pour l'accorder (l'etiquetage reste un confort
+// d'organisation, jamais bloquant pour Factures/Dext, voir gmailSync.ts).
 export const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.send",
   "https://www.googleapis.com/auth/gmail.labels",
+  "https://www.googleapis.com/auth/gmail.modify",
   CALENDAR_SCOPE,
   ADS_SCOPE,
   BUSINESS_PROFILE_SCOPE,

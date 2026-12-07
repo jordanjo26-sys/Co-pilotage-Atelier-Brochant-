@@ -781,9 +781,22 @@ export async function synchroniserGmail(prisma: PrismaClient, depuis?: Date): Pr
             // classifiee par IA (toujours manuelle, voir plus haut) : on
             // etiquette dans Gmail par mois de reception pour un envoi
             // manuel groupe en fin de mois, plutot que de transmettre.
-            const nomLabel = nomEtiquetteFacturesDuMois(dateReception || new Date());
-            const labelId = await obtenirOuCreerLabel(gmail, nomLabel, cacheLabels);
-            await gmail.users.messages.modify({ userId: "me", id: ref.id, requestBody: { addLabelIds: [labelId] } });
+            //
+            // La facture est desormais enregistree AVANT la tentative
+            // d'etiquetage, et celle-ci est isolee dans son propre
+            // try/catch : l'etiquette Gmail n'est qu'un confort
+            // d'organisation (retrouver les factures du mois pour l'envoi
+            // groupe), son echec ne doit jamais empecher la facture
+            // d'exister dans Factures/Dext ni bloquer indefiniment le
+            // message. Bug reel constate en production (decembre 2026) :
+            // le scope OAuth Gmail connecte ne couvre que gmail.labels
+            // (gerer des etiquettes) et non gmail.modify (necessaire pour
+            // en appliquer une a un message existant) - gmail.users.messages.modify
+            // echouait avec "Insufficient Permission" AVANT l'enregistrement
+            // de la facture, qui n'etait donc jamais cree, et l'echec etait
+            // retente a l'identique a chaque passage, pour toujours. Voir
+            // googleAuth.ts (GMAIL_SCOPES) : ajouter gmail.modify necessite
+            // une reconnexion Gmail pour prendre effet.
             await prisma.documentFournisseur.create({
               data: {
                 type: "facture",
@@ -803,12 +816,29 @@ export async function synchroniserGmail(prisma: PrismaClient, depuis?: Date): Pr
                 dateReceptionMail: dateReception,
               },
             });
+
+            const nomLabel = nomEtiquetteFacturesDuMois(dateReception || new Date());
+            let etiquetageReussi = true;
+            try {
+              const labelId = await obtenirOuCreerLabel(gmail, nomLabel, cacheLabels);
+              await gmail.users.messages.modify({ userId: "me", id: ref.id, requestBody: { addLabelIds: [labelId] } });
+            } catch (errEtiquette) {
+              etiquetageReussi = false;
+              await logEvenement(prisma, {
+                evenement: "gmail_etiquetage_erreur",
+                action: `Etiquetage Gmail de la facture ${piece.nomFichier}`,
+                resultat: (errEtiquette as Error).message,
+              }).catch(() => {});
+            }
+
             await logEvenement(prisma, {
               evenement: "gmail_document",
               action: `Facture recue de ${expediteur} : ${piece.nomFichier}`,
               resultat:
                 (classifiePar === "ia" ? "Classee par IA (a verifier). " : "") +
-                `Transfert automatique en pause : etiquetee "${nomLabel}" dans Gmail pour envoi manuel en fin de mois.`,
+                (etiquetageReussi
+                  ? `Transfert automatique en pause : etiquetee "${nomLabel}" dans Gmail pour envoi manuel en fin de mois.`
+                  : `Transfert automatique en pause : facture enregistree, mais etiquetage Gmail "${nomLabel}" impossible (voir gmail_etiquetage_erreur).`),
             });
           } else {
             // avoir | bon_enlevement | releve | devis | autre : jamais
