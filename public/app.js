@@ -1804,6 +1804,102 @@ function syncOuvrirDetailService(service) {
 }
 window.syncOuvrirDetailService = syncOuvrirDetailService;
 
+// Notifications push (Web Push) - demande explicite de l'utilisateur,
+// decembre 2026 : recevoir une vraie notification sur le telephone une
+// fois l'app installee sur l'ecran d'accueil, voir public/sw.js et
+// src/services/pushNotifications.ts. Conversion exigee par l'API
+// PushManager.subscribe() (applicationServerKey attend un Uint8Array, la
+// cle VAPID publique est fournie en base64url par le serveur).
+function urlBase64ToUint8Array(base64) {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const base64Normalise = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const chaineBrute = window.atob(base64Normalise);
+  const tableau = new Uint8Array(chaineBrute.length);
+  for (let i = 0; i < chaineBrute.length; i++) tableau[i] = chaineBrute.charCodeAt(i);
+  return tableau;
+}
+
+async function initialiserNotificationsPush() {
+  const etatEl = document.getElementById("notifications-etat");
+  const btnActiver = document.getElementById("notifications-activer");
+  const btnDesactiver = document.getElementById("notifications-desactiver");
+  if (!etatEl || !btnActiver || !btnDesactiver) return;
+
+  function afficherEtat(actif) {
+    etatEl.textContent = actif
+      ? "Notifications activées sur cet appareil."
+      : "Pas encore activées sur cet appareil.";
+    btnActiver.hidden = actif;
+    btnDesactiver.hidden = !actif;
+  }
+
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    etatEl.textContent = "Notifications non prises en charge par ce navigateur.";
+    btnActiver.hidden = true;
+    return;
+  }
+
+  let clePublique = null;
+  try {
+    const reponse = await fetch("/api/push/cle-publique").then((r) => r.json());
+    clePublique = reponse.clePublique;
+  } catch (err) {
+    // Indisponible temporairement : on retentera au prochain chargement.
+  }
+  if (!clePublique) {
+    etatEl.textContent = "Notifications pas encore configurées sur le serveur.";
+    btnActiver.hidden = true;
+    return;
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  const abonnementActuel = await registration.pushManager.getSubscription();
+  afficherEtat(Boolean(abonnementActuel));
+
+  btnActiver.onclick = async () => {
+    btnActiver.disabled = true;
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        etatEl.textContent = "Permission refusée (vérifie les réglages de notifications de ton téléphone pour cette app).";
+        return;
+      }
+      const abonnement = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(clePublique),
+      });
+      await fetch("/api/push/abonnements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(abonnement.toJSON()),
+      });
+      afficherEtat(true);
+    } catch (err) {
+      etatEl.textContent = "Erreur lors de l'activation : " + err.message;
+    } finally {
+      btnActiver.disabled = false;
+    }
+  };
+
+  btnDesactiver.onclick = async () => {
+    btnDesactiver.disabled = true;
+    try {
+      const abonnement = await registration.pushManager.getSubscription();
+      if (abonnement) {
+        await fetch("/api/push/abonnements", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: abonnement.endpoint }),
+        });
+        await abonnement.unsubscribe();
+      }
+      afficherEtat(false);
+    } finally {
+      btnDesactiver.disabled = false;
+    }
+  };
+}
+
 async function chargerCentreSynchronisation() {
   const tbody = document.getElementById("centre-sync-tbody");
   if (!tbody) return;
@@ -7077,7 +7173,7 @@ async function rafraichirTout() {
   initialiserSousNav("factures");
   initialiserSousNav("tresorerie");
   initialiserSousNav("marketing");
-  await Promise.all([chargerCockpit(), chargerGraphiqueCa(), chargerImports(), chargerMouvementsBancaires(), chargerTresorerieSynthese(), chargerFacturesImpayees(), chargerStatutGmail(), chargerStatutStripe(), chargerStatutSynec(), chargerStatutOvh(), chargerCentreSynchronisation(), chargerStatutGoogleAds(), chargerPropositionsAds(), chargerStatutReseauxSociaux(), chargerPropositionsReseauxSociaux(), chargerStatutGoogleBusiness(), chargerPropositionsPagesJaunes(), chargerAnomalies(), chargerRelances(), chargerFacturesFournisseurs(), chargerFacturesDextEnvoyees(), chargerFacturesFournisseursUnifiees(), chargerFournisseurs(), chargerDepensesFournisseurs(), chargerDecisions(), chargerJournal(), chargerActivitesRealisations(), chargerPhotosRealisations(), chargerSessionsVisio(), chargerArchivesComptables(), chargerArchivesMoisCourant(), chargerArchivesAnnees(), chargerArchivesAVerifier(), chargerSuiviMensuel()]);
+  await Promise.all([chargerCockpit(), chargerGraphiqueCa(), chargerImports(), chargerMouvementsBancaires(), chargerTresorerieSynthese(), chargerFacturesImpayees(), chargerStatutGmail(), chargerStatutStripe(), chargerStatutSynec(), chargerStatutOvh(), chargerCentreSynchronisation(), initialiserNotificationsPush(), chargerStatutGoogleAds(), chargerPropositionsAds(), chargerStatutReseauxSociaux(), chargerPropositionsReseauxSociaux(), chargerStatutGoogleBusiness(), chargerPropositionsPagesJaunes(), chargerAnomalies(), chargerRelances(), chargerFacturesFournisseurs(), chargerFacturesDextEnvoyees(), chargerFacturesFournisseursUnifiees(), chargerFournisseurs(), chargerDepensesFournisseurs(), chargerDecisions(), chargerJournal(), chargerActivitesRealisations(), chargerPhotosRealisations(), chargerSessionsVisio(), chargerArchivesComptables(), chargerArchivesMoisCourant(), chargerArchivesAnnees(), chargerArchivesAVerifier(), chargerSuiviMensuel()]);
   requestAnimationFrame(forcerNouveauCalqueAffichage);
 }
 

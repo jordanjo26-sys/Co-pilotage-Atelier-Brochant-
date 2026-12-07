@@ -968,3 +968,20 @@ model CaptureVisio {
   mesures   String?
   createdAt DateTime     @default(now())
 }
+
+// Abonnement aux notifications push (Web Push), un par appareil/navigateur
+// installe sur l'ecran d'accueil - demande explicite de l'utilisateur,
+// decembre 2026 : "recevoir des notifications" plutot que de devoir ouvrir
+// l'app pour decouvrir une nouvelle demande client, une anomalie de
+// rapprochement bancaire ou un echec technique (Synec/Gmail). Voir
+// src/services/pushNotifications.ts. endpoint est unique par abonnement
+// (fourni par le navigateur), p256dh/auth sont les cles de chiffrement
+// exigees par le protocole Web Push.
+model AbonnementPush {
+  id        String   @id @default(cuid())
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+}

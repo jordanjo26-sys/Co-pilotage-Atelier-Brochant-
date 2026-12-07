@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { logEvenement } from "./journalService";
+import { envoyerNotificationPush } from "./pushNotifications";
 
 /**
  * Rapprochement automatique payout Stripe <-> mouvement bancaire (section 5
@@ -817,10 +818,52 @@ export async function executerRapprochementBancaire(prisma: PrismaClient): Promi
     resultat.nbRapprochesVirementsClients > 0 ||
     resultat.nbAmbigusVirementsClients > 0
   ) {
+    // Notification push sur les NOUVELLES anomalies seulement (demande
+    // explicite de l'utilisateur, decembre 2026) : ce rapprochement tourne
+    // toutes les heures et un mouvement deja signale "ambigu" le reste tant
+    // qu'il n'est pas traite (voir le commentaire en tete de fichier) -
+    // sans cette comparaison, Jordan recevrait la meme notification a
+    // chaque passage, indefiniment, pour une anomalie deja vue. L'ensemble
+    // des identifiants actuellement problematiques est compare au dernier
+    // ensemble connu (stocke dans le JSON `details` du precedent evenement
+    // journal du meme type, pas de nouvelle table).
+    const idsProblematiquesActuels = [
+      ...resultat.details.filter((d) => d.resultat !== "rapproche").map((d) => `payout:${d.payoutRef}`),
+      ...resultat.detailsFournisseurs.filter((d) => d.resultat !== "rapproche").map((d) => `fournisseur:${d.factureId}`),
+      ...resultat.detailsDocuments.filter((d) => d.resultat !== "rapproche").map((d) => `document:${d.documentId}`),
+      ...resultat.detailsArchives.filter((d) => d.resultat !== "rapproche").map((d) => `archive:${d.archiveId}`),
+      ...resultat.detailsRemisesCb.filter((d) => d.resultat !== "rapproche").map((d) => `remisecb:${d.mouvementId}`),
+      ...resultat.detailsRemisesCheques.filter((d) => d.resultat !== "rapproche").map((d) => `remisecheque:${d.mouvementId}`),
+      ...resultat.detailsVirementsClients.filter((d) => d.resultat !== "rapproche").map((d) => `virement:${d.mouvementId}`),
+    ];
+
+    const dernierEvenement = await prisma.journalEvenement.findFirst({
+      where: { evenement: "rapprochement_bancaire" },
+      orderBy: { horodatage: "desc" },
+    });
+    let idsProblematiquesPrecedents: string[] = [];
+    if (dernierEvenement?.details) {
+      try {
+        const details = JSON.parse(dernierEvenement.details);
+        if (Array.isArray(details?.idsProblematiques)) idsProblematiquesPrecedents = details.idsProblematiques;
+      } catch {
+        // Evenement d'une version anterieure sans ce champ : traite comme absent.
+      }
+    }
+    const nouveauxProblemes = idsProblematiquesActuels.filter((id) => !idsProblematiquesPrecedents.includes(id));
+    if (nouveauxProblemes.length > 0) {
+      await envoyerNotificationPush(prisma, {
+        titre: "Nouvelle anomalie de rapprochement bancaire",
+        corps: `${nouveauxProblemes.length} nouvelle(s) anomalie(s) a verifier (${idsProblematiquesActuels.length} au total).`,
+        url: "/#tresorerie",
+      });
+    }
+
     await logEvenement(prisma, {
       evenement: "rapprochement_bancaire",
       action: "Rapprochement automatique payouts/factures fournisseurs <-> mouvements bancaires",
       resultat: `Payouts : ${resultat.nbRapproches} rapproche(s), ${resultat.nbAmbigus} ambigu(s), ${resultat.nbSansCorrespondance} sans correspondance. Factures fournisseurs : ${resultat.nbRapprochesFournisseurs} rapprochee(s), ${resultat.nbAmbigusFournisseurs} ambigue(s), ${resultat.nbSansCorrespondanceFournisseurs} sans correspondance. Documents fournisseurs : ${resultat.nbRapprochesDocuments} rapproche(s), ${resultat.nbAmbigusDocuments} ambigu(s), ${resultat.nbSansCorrespondanceDocuments} sans correspondance. Archives comptables hors Dext : ${resultat.nbRapprochesArchives} rapprochee(s), ${resultat.nbAmbigusArchives} ambigue(s), ${resultat.nbSansCorrespondanceArchives} sans correspondance. Reglements multi-factures : ${resultat.nbRapprochesMultiFactures} rapproche(s), ${resultat.nbAmbigusMultiFactures} ambigu(s). Remises carte bleue : ${resultat.nbRapprochesRemisesCb} rapprochee(s), ${resultat.nbAmbigusRemisesCb} ambigue(s), ${resultat.nbSansCorrespondanceRemisesCb} sans correspondance. Remises cheques : ${resultat.nbRapprochesRemisesCheques} rapprochee(s), ${resultat.nbAmbigusRemisesCheques} ambigue(s), ${resultat.nbSansCorrespondanceRemisesCheques} sans correspondance. Virements clients directs : ${resultat.nbRapprochesVirementsClients} rapproche(s), ${resultat.nbAmbigusVirementsClients} ambigu(s), ${resultat.nbSansCorrespondanceVirementsClients} sans correspondance.`,
+      details: { idsProblematiques: idsProblematiquesActuels },
     });
   }
 

@@ -258,6 +258,27 @@ compte Twilio + numéro, secret GitHub `TWILIO_AUTH_TOKEN`, reconnexion
 Google pour l'agenda, renvoi d'appel chez votre opérateur. Toutes les
 étapes sont détaillées dans `docs/standard-telephonique.md`.
 
+## 7 bis. Notifications push (app installée sur l'écran d'accueil) — à configurer
+
+Permet de recevoir une vraie notification sur le téléphone (nouvelle
+demande client/appel urgent, nouvelle anomalie de rapprochement bancaire,
+échec technique Synec/Gmail) une fois l'application installée sur l'écran
+d'accueil (voir `public/manifest.json`, `src/services/pushNotifications.ts`).
+Aucun compte externe à créer : les clés sont générées localement.
+
+1. Générer les clés une seule fois (sur votre machine ou ici en session) :
+   `npx web-push generate-vapid-keys --json`.
+2. Ajouter ces secrets GitHub (même écran que les précédents) :
+
+   | Nom du secret | Valeur |
+   |---|---|
+   | `VAPID_PUBLIC_KEY` | La clé publique générée ci-dessus (pas un secret à proprement parler : elle est transmise à chaque navigateur qui s'abonne) |
+   | `VAPID_PRIVATE_KEY` | La clé privée générée ci-dessus |
+   | `VAPID_SUBJECT` | Un contact au format `mailto:...` exigé par le protocole Web Push |
+
+3. Redéployer : l'onglet Système propose alors "Activer les notifications
+   sur cet appareil" après installation de l'app sur l'écran d'accueil.
+
 ## Ce qui se passe une fois tout branché
 
 - Le serveur vérifie la boîte Gmail toutes les 5 minutes (réglable via

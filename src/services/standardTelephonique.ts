@@ -13,6 +13,7 @@ import {
 import { getGmailClient } from "./googleAuth";
 import { envoyerSms, smsEstConfigure, telechargerEnregistrement } from "./twilio";
 import { logEvenement } from "./journalService";
+import { envoyerNotificationPush } from "./pushNotifications";
 
 /**
  * Standard telephonique IA : repond aux appels que l'utilisateur ne peut
@@ -641,6 +642,16 @@ export async function finaliserAppel(prisma: PrismaClient, callSid: string): Pro
   const appel = await prisma.appel.findUniqueOrThrow({ where: { callSid } });
   if (appel.urgence === "urgente") await alerterUrgence(prisma, appel);
   const { sujet, texte } = construireCompteRendu(appel);
+
+  // Notification push (demande explicite de l'utilisateur, decembre 2026) :
+  // un seul envoi par appel, qu'il soit urgent ou non (le SMS d'urgence
+  // ci-dessus reste le canal prioritaire pour l'urgence, independant de
+  // Gmail) - jamais bloquant, voir envoyerNotificationPush.
+  await envoyerNotificationPush(prisma, {
+    titre: appel.urgence === "urgente" ? "Appel urgent" : "Nouvel appel client",
+    corps: `${appel.nom || appel.numeroAppelant || "Numero masque"} — ${appel.motif || "motif non precise"}`,
+    url: "/accueil.html",
+  });
 
   const connexionGmail = await getGmailClient(prisma);
   if (!connexionGmail) {

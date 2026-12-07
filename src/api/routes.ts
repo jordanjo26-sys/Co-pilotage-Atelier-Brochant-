@@ -38,6 +38,7 @@ import {
   enregistrerFournisseur,
 } from "../services/fournisseurs";
 import { enregistrerDocumentScanne, DocumentScanneError } from "../services/documentsScannes";
+import { pushEstConfigure, enregistrerAbonnement, supprimerAbonnement } from "../services/pushNotifications";
 import {
   creerSession as creerSessionVisio,
   listerSessions as listerSessionsVisio,
@@ -638,6 +639,32 @@ export function buildRouter(prisma: PrismaClient): Router {
       resultat: `${Array.isArray(req.body?.elementsSuspects) ? req.body.elementsSuspects.length : 0} element(s) suspect(s) detecte(s).`,
       details: req.body,
     });
+    res.status(204).end();
+  });
+
+  // Notifications push (Web Push) - voir src/services/pushNotifications.ts
+  // et public/sw.js. La cle publique n'est pas un secret (elle est
+  // transmise a chaque navigateur qui s'abonne) ; absente, le frontend
+  // sait qu'il ne doit pas proposer l'activation des notifications.
+  router.get("/push/cle-publique", (_req, res) => {
+    res.json({ clePublique: pushEstConfigure() ? process.env.VAPID_PUBLIC_KEY : null });
+  });
+
+  router.post("/push/abonnements", async (req, res) => {
+    const { endpoint, keys } = req.body || {};
+    if (typeof endpoint !== "string" || !keys || typeof keys.p256dh !== "string" || typeof keys.auth !== "string") {
+      return res.status(400).json({ erreur: "Abonnement push invalide (endpoint/keys.p256dh/keys.auth attendus)." });
+    }
+    await enregistrerAbonnement(prisma, { endpoint, keys }, req.get("user-agent"));
+    res.status(204).end();
+  });
+
+  router.delete("/push/abonnements", async (req, res) => {
+    const { endpoint } = req.body || {};
+    if (typeof endpoint !== "string") {
+      return res.status(400).json({ erreur: "endpoint attendu." });
+    }
+    await supprimerAbonnement(prisma, endpoint);
     res.status(204).end();
   });
 

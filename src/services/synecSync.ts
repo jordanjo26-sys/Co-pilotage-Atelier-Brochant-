@@ -4,6 +4,7 @@ import path from "path";
 import { PrismaClient } from "@prisma/client";
 import { logEvenement } from "./journalService";
 import { receiveCsv } from "./importService";
+import { envoyerNotificationPush } from "./pushNotifications";
 
 // Capture d'ecran du dernier echec, servie par GET /api/synec/capture-echec
 // (meme protection globale par mot de passe que le reste du site) : un
@@ -464,6 +465,14 @@ export async function synchroniserSynec(prisma: PrismaClient): Promise<ResultatS
       evenement: "synec_sync_erreur",
       action: "Synchronisation Synec",
       resultat: `Échec : ${(err as Error).message}`,
+    }).catch(() => {});
+    // Notification push (demande explicite de l'utilisateur, decembre
+    // 2026) : echec technique a signaler sans attendre l'ouverture de
+    // l'app. Jamais bloquant, voir envoyerNotificationPush.
+    await envoyerNotificationPush(prisma, {
+      titre: "Échec de synchronisation Synec",
+      corps: (err as Error).message,
+      url: "/#systeme",
     }).catch(() => {});
     throw err;
   } finally {

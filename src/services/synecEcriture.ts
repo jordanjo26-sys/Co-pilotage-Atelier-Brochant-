@@ -7,6 +7,7 @@ import timezone from "dayjs/plugin/timezone";
 import { DemandeIntervention, PrismaClient } from "@prisma/client";
 import { logEvenement } from "./journalService";
 import { marquerDemandeInterventionSaisie } from "./demandesIntervention";
+import { envoyerNotificationPush } from "./pushNotifications";
 import { getGmailClient } from "./googleAuth";
 
 dayjs.extend(utc);
@@ -1081,6 +1082,14 @@ export async function envoyerDemandeVersSynec(prisma: PrismaClient, demandeId: s
       resultat: `Échec : ${(err as Error).message}`,
     }).catch(() => {});
     await alerterEchecParMail(prisma, demande, (err as Error).message).catch(() => {});
+    // Notification push (demande explicite de l'utilisateur, decembre
+    // 2026) : meme logique que l'alerte par mail ci-dessus, canal
+    // supplementaire plus immediat. Jamais bloquant.
+    await envoyerNotificationPush(prisma, {
+      titre: "Échec d'envoi Synec",
+      corps: `Demande de ${demande.nom} : ${(err as Error).message}`,
+      url: "/#systeme",
+    }).catch(() => {});
     throw err;
   } finally {
     await navigateur.close();

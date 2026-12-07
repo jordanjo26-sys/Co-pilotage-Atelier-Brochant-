@@ -108,6 +108,13 @@ CEDEO_MOT_DE_PASSE_ARG="${30:-}"
 LIVEKIT_URL_ARG="${31:-}"
 LIVEKIT_API_KEY_ARG="${32:-}"
 LIVEKIT_API_SECRET_ARG="${33:-}"
+# Notifications push (Web Push), voir src/services/pushNotifications.ts :
+# cles generees une seule fois avec `npx web-push generate-vapid-keys`
+# (aucun compte externe). Absentes, la section Notifications reste
+# desactivee.
+VAPID_PUBLIC_KEY_ARG="${34:-}"
+VAPID_PRIVATE_KEY_ARG="${35:-}"
+VAPID_SUBJECT_ARG="${36:-}"
 
 APP_DIR="/opt/copilote-brochant"
 APP_USER="copilote"
@@ -325,6 +332,9 @@ definir_variable CEDEO_MOT_DE_PASSE "$CEDEO_MOT_DE_PASSE_ARG"
 definir_variable LIVEKIT_URL "$LIVEKIT_URL_ARG"
 definir_variable LIVEKIT_API_KEY "$LIVEKIT_API_KEY_ARG"
 definir_variable LIVEKIT_API_SECRET "$LIVEKIT_API_SECRET_ARG"
+definir_variable VAPID_PUBLIC_KEY "$VAPID_PUBLIC_KEY_ARG"
+definir_variable VAPID_PRIVATE_KEY "$VAPID_PRIVATE_KEY_ARG"
+definir_variable VAPID_SUBJECT "$VAPID_SUBJECT_ARG"
 if ! grep -q '^TELEPHONE_URL_PUBLIQUE=' "$ENV_FILE" 2>/dev/null; then
   echo "TELEPHONE_URL_PUBLIQUE=https://${DOMAIN}" >> "$ENV_FILE"
 fi

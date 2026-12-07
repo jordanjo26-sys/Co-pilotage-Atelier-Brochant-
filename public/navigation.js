@@ -181,3 +181,13 @@ window.addEventListener("pageshow", (ev) => {
     panneau.hidden = true;
   });
 });
+
+// Enregistrement du service worker (installabilite PWA + notifications
+// push - voir public/sw.js, public/manifest.json) : un seul enregistrement
+// suffit pour tout le site (scope "/"), quelle que soit la page de
+// chargement parmi les 4 ou navigation.js est injecte. Echec silencieux
+// (navigateur ancien, par ex.) : l'app reste utilisable normalement, seules
+// l'installation et les notifications restent indisponibles.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

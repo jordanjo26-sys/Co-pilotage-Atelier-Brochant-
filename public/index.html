@@ -2,10 +2,16 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Copilote Brochant — Réception CSV</title>
   <link rel="icon" href="/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=55" />
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#3E72CE" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Copilote" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/styles.css?v=56" />
 </head>
 <body>
   <!-- Coquille V2 (refonte UX/UI, novembre 2026, maquette fournie) : sidebar
@@ -652,6 +658,16 @@
         <h1>Système &amp; Paramètres</h1>
         <p class="aide">Centre de synchronisation, mémoire de Morgane (décisions) et journal des événements de l'application.</p>
       </div>
+      <section class="carte accent-bleu">
+        <h2>Notifications</h2>
+        <p class="aide">Reçois une notification sur cet appareil pour une nouvelle demande client ou un appel urgent, une nouvelle anomalie de rapprochement bancaire, ou un échec technique (Synec/Gmail). Nécessite d'avoir installé l'app sur l'écran d'accueil (Safari : Partager → Sur l'écran d'accueil).</p>
+        <p class="aide" id="notifications-etat">Vérification…</p>
+        <div class="cab-actions">
+          <button type="button" id="notifications-activer">Activer sur cet appareil</button>
+          <button type="button" class="ghost" id="notifications-desactiver" hidden>Désactiver sur cet appareil</button>
+        </div>
+      </section>
+
       <section class="carte accent-teal">
         <h2>Centre de synchronisation</h2>
         <p class="aide">Vue d'ensemble de toutes les connexions automatiques — les commandes de synchronisation, paramètres et historiques détaillés restent dans l'écran de chaque service (accessible en cliquant sur une ligne).</p>
@@ -1284,8 +1300,8 @@
        raison que dans construireVisioClientPageHtml (src/services/visio.ts) -
        jamais "latest", pas de bundler cote front. -->
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.min.js"></script>
-  <script src="/app.js?v=80"></script>
-  <script src="/navigation.js?v=5"></script>
+  <script src="/app.js?v=81"></script>
+  <script src="/navigation.js?v=6"></script>
   <script src="/morgane.js?v=4"></script>
 </body>
 </html>

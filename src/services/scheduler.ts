@@ -12,6 +12,7 @@ import { recupererMessagesSecours, renvoyerComptesRendusEnAttente } from "./mess
 import { verifierMailsImportants } from "./mailsImportants";
 import { envoyerDigestHebdomadaireRealisations } from "./realisations";
 import { gmailEnPause, signalerLimiteGmail, reinitialiserLimiteGmail } from "./gmailRateLimit";
+import { envoyerNotificationPush } from "./pushNotifications";
 
 const INTERVALLE_PAR_DEFAUT_MS = 5 * 60 * 1000; // 5 minutes
 const INTERVALLE_VERIF_RECAP_MS = 5 * 60 * 1000; // 5 minutes
@@ -117,6 +118,14 @@ export function demarrerSurveillanceGmail(prisma: PrismaClient): void {
         evenement: "gmail_sync_planifiee_erreur",
         action: "Synchronisation automatique Gmail",
         resultat: `Echec : ${messageErreur} (nouvelle tentative apres ${dateReprise.toISOString()})`,
+      }).catch(() => {});
+      // Notification push (demande explicite de l'utilisateur, decembre
+      // 2026) : la pause (gmailEnPause ci-dessus) evite deja toute
+      // repetition inutile tant que l'echec persiste. Jamais bloquant.
+      await envoyerNotificationPush(prisma, {
+        titre: "Échec de synchronisation Gmail",
+        corps: messageErreur,
+        url: "/#systeme",
       }).catch(() => {});
     } finally {
       synchronisationEnCours = false;
