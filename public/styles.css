@@ -1418,16 +1418,58 @@ tr.rapprochement-detail-ligne[hidden] { display: none; }
 }
 .accueil-note strong { color: var(--ink-2); }
 
-.liste-poles { display: flex; flex-direction: column; gap: 10px; }
-.carte-pole-accueil {
+/* Accueil V2 (demande explicite de l'utilisateur, decembre 2026 - maquette
+   validee) : la pile de 9 grandes cartes identiques obligeait a beaucoup
+   scroller pour atteindre les derniers poles, et noyait les quelques poles
+   ayant reellement besoin d'attention (factures impayees, archives a
+   verifier...) parmi les autres. Remplacee par une grille compacte a 2
+   colonnes (moins de scroll, aspect "tableau de bord" plutot que liste de
+   liens) et une section "A traiter" distincte, alimentee dynamiquement par
+   accueil.js : seuls les poles dont la statistique signale une action
+   reelle (pas juste informative) y apparaissent, en clone agrandi de leur
+   carte - jamais en double dans la grille (voir definirEtatPole). */
+.accueil-section-titre {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+  margin: 4px 2px 0;
+}
+.accueil-a-traiter { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.accueil-a-traiter[hidden] { display: none; }
+
+.carte-pole-urgente {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  /* Teinte tres pale de la couleur du pole plutot qu'une nouvelle variable
+     --xxx-soft par pole (il en manquerait pour teal/violet/rose/cyan/brun) :
+     color-mix reste coherent quelle que soit --pole-couleur. */
+  background: color-mix(in srgb, var(--pole-couleur, var(--brand-blue)) 14%, white);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform .12s ease;
+}
+.carte-pole-urgente:hover { transform: translateY(-1px); }
+.carte-pole-urgente:active { transform: translateY(0); opacity: 0.85; }
+.carte-pole-urgente .pole-icone { width: 38px; height: 38px; border-radius: 10px; }
+.carte-pole-urgente .pole-icone svg { width: 18px; height: 18px; }
+.carte-pole-urgente .pole-chevron { display: block; font-size: 15px; }
+
+.grille-poles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.carte-pole-accueil {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 14px;
-  padding: 13px 14px;
+  padding: 12px;
   box-shadow: var(--shadow);
   text-align: left;
   text-decoration: none;
@@ -1436,24 +1478,51 @@ tr.rapprochement-detail-ligne[hidden] { display: none; }
 }
 .carte-pole-accueil:hover { transform: translateY(-1px); border-color: var(--pole-couleur); }
 .carte-pole-accueil:active { transform: translateY(0); opacity: 0.85; }
+/* [hidden] seul ne suffit pas : l'attribut n'a que la specificite d'une
+   classe, donc la regle d'affichage ".carte-pole-accueil{display:flex}"
+   ci-dessus l'emportait et la tuile restait visible, en double avec son
+   clone dans "A traiter" (bug reel constate a la verification locale avant
+   deploiement). */
+.carte-pole-accueil[hidden] { display: none; }
 .pole-icone {
   flex: none;
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   background: var(--pole-couleur, var(--brand-blue));
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
 }
-.pole-icone svg { width: 20px; height: 20px; }
-.pole-icone span { font-family: "Manrope", sans-serif; font-weight: 800; font-size: 16px; }
-.pole-corps { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.pole-corps h3 { font-size: 14.5px; font-weight: 700; color: var(--ink); }
-.pole-corps .pole-desc { font-size: 12px; color: var(--ink-muted); }
-.pole-corps .pole-meta { font-size: 12.5px; font-weight: 600; color: var(--pole-couleur, var(--brand-blue)); margin-top: 2px; min-height: 1em; }
+.pole-icone svg { width: 16px; height: 16px; }
+.pole-icone span { font-family: "Manrope", sans-serif; font-weight: 800; font-size: 13px; }
+.pole-corps { flex: 1; min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 2px; }
+.pole-corps h3 {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* La description longue ("Tableau de bord, factures, fournisseurs,
+   tresorerie"...) faisait l'essentiel de la hauteur des anciennes cartes -
+   le titre + la statistique suffisent dans une tuile compacte ; gardee dans
+   le DOM (lue par un lecteur d'ecran) plutot que supprimee. */
+.pole-corps .pole-desc { display: none; }
+.pole-corps .pole-meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pole-couleur, var(--brand-blue));
+  margin-top: 2px;
+  min-height: 1em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .pole-chevron { flex: none; color: var(--ink-muted); font-size: 16px; }
+.carte-pole-accueil .pole-chevron { display: none; }
 
 .action-requise .fleche { color: var(--ink-muted); flex: none; }
 

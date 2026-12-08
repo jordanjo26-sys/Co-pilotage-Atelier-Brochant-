@@ -5,6 +5,31 @@ function definirMeta(id, texte) {
   if (span) span.textContent = texte;
 }
 
+/**
+ * Accueil V2 (maquette validee par l'utilisateur, decembre 2026) : un pole
+ * dont la statistique signale une VRAIE action a faire (facture impayee,
+ * demande a saisir, archive a verifier...) est retire de la grille compacte
+ * et clone dans la section "A traiter" en haut de page, pour ne plus se
+ * perdre parmi les poles purement informatifs (connexions, derniers
+ * imports...). Chaque chargerX() n'appelle ceci qu'une fois au chargement de
+ * la page (pas de rafraichissement periodique ici) : pas besoin de gerer un
+ * retour a l'etat "non urgent".
+ */
+function definirEtatPole(poleId, { urgent, metaTexte }) {
+  definirMeta(`meta-${poleId}`, metaTexte);
+  if (!urgent) return;
+  const tuile = document.getElementById(`pole-${poleId}`);
+  const conteneurUrgent = document.getElementById("section-a-traiter");
+  if (!tuile || !conteneurUrgent) return;
+  tuile.hidden = true;
+  const alerte = tuile.cloneNode(true);
+  alerte.removeAttribute("id");
+  alerte.className = "carte-pole-urgente";
+  alerte.hidden = false;
+  conteneurUrgent.appendChild(alerte);
+  conteneurUrgent.hidden = false;
+}
+
 // Chaque pole affiche un vrai chiffre issu des API existantes (jamais une
 // valeur inventee) : si un appel echoue, sa carte garde juste sa description
 // sans statistique plutot que d'afficher une erreur qui casse les autres.
@@ -14,10 +39,11 @@ async function chargerGestion() {
     const res = await fetch("/api/dashboard/summary");
     if (!res.ok) return;
     const data = await res.json();
-    definirMeta(
-      "meta-gestion",
-      data.impayes.nombre > 0 ? `${data.impayes.nombre} facture(s) impayée(s) · ${fmtMontant(data.impayes.montantTotal)}` : "Aucun impayé en cours"
-    );
+    definirEtatPole("gestion", {
+      urgent: data.impayes.nombre > 0,
+      metaTexte:
+        data.impayes.nombre > 0 ? `${data.impayes.nombre} facture(s) impayée(s) · ${fmtMontant(data.impayes.montantTotal)}` : "Aucun impayé en cours",
+    });
   } catch {
     // carte conservee sans statistique
   }
@@ -28,7 +54,10 @@ async function chargerProspection() {
     const res = await fetch("/api/prospection/relances-dues");
     if (!res.ok) return;
     const relances = await res.json();
-    definirMeta("meta-prospection", relances.length > 0 ? `${relances.length} relance(s) due(s)` : "Aucune relance due");
+    definirEtatPole("prospection", {
+      urgent: relances.length > 0,
+      metaTexte: relances.length > 0 ? `${relances.length} relance(s) due(s)` : "Aucune relance due",
+    });
   } catch {
     // carte conservee sans statistique
   }
@@ -39,7 +68,10 @@ async function chargerDemandes() {
     const res = await fetch("/api/demandes-intervention?statut=a_saisir");
     if (!res.ok) return;
     const demandes = await res.json();
-    definirMeta("meta-demandes", demandes.length > 0 ? `${demandes.length} demande(s) à saisir` : "Rien à saisir");
+    definirEtatPole("demandes", {
+      urgent: demandes.length > 0,
+      metaTexte: demandes.length > 0 ? `${demandes.length} demande(s) à saisir` : "Rien à saisir",
+    });
   } catch {
     // carte conservee sans statistique
   }
@@ -101,7 +133,10 @@ async function chargerComptabilite() {
       return;
     }
     const aVerifier = archives.filter((a) => a.statut === "a_verifier").length;
-    definirMeta("meta-comptabilite", aVerifier > 0 ? `${archives.length} archive(s) · ${aVerifier} à vérifier` : `${archives.length} archive(s)`);
+    definirEtatPole("comptabilite", {
+      urgent: aVerifier > 0,
+      metaTexte: aVerifier > 0 ? `${archives.length} archive(s) · ${aVerifier} à vérifier` : `${archives.length} archive(s)`,
+    });
   } catch {
     // carte conservee sans statistique
   }

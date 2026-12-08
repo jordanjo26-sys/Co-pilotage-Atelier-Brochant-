@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Copilote" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/styles.css?v=56" />
+  <link rel="stylesheet" href="/styles.css?v=57" />
 </head>
 <body>
   <div class="cab-shell">
@@ -134,8 +134,13 @@
       entre les pôles — reviens-y via le lien « Accueil » en haut de chaque page.
     </p>
 
-    <div class="liste-poles" id="liste-poles">
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-blue)" href="/index.html">
+    <section class="accueil-a-traiter" id="section-a-traiter" hidden>
+      <p class="accueil-section-titre">À traiter</p>
+    </section>
+
+    <p class="accueil-section-titre">Tous les pôles</p>
+    <div class="grille-poles" id="liste-poles">
+      <a class="carte-pole-accueil" id="pole-gestion" style="--pole-couleur:var(--brand-blue)" href="/index.html">
         <div class="pole-icone"><span>€</span></div>
         <div class="pole-corps">
           <h3>Gestion &amp; Comptabilité</h3>
@@ -145,7 +150,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-teal)" href="/prospection.html">
+      <a class="carte-pole-accueil" id="pole-prospection" style="--pole-couleur:var(--brand-teal)" href="/prospection.html">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="6"/><line x1="15" y1="15" x2="20" y2="20"/></svg>
         </div>
@@ -157,7 +162,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-violet)" href="/nouvelle-demande.html">
+      <a class="carte-pole-accueil" id="pole-demandes" style="--pole-couleur:var(--brand-violet)" href="/nouvelle-demande.html">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="5" y="3" width="14" height="18" rx="2"/><rect x="9" y="1" width="6" height="3" rx="1"/>
@@ -172,7 +177,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--warning)" href="/index.html#google-ads">
+      <a class="carte-pole-accueil" id="pole-ads" style="--pole-couleur:var(--warning)" href="/index.html#google-ads">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="#fff"><rect x="4" y="14" width="3.2" height="6" rx="1"/><rect x="10.4" y="9" width="3.2" height="11" rx="1"/><rect x="16.8" y="4" width="3.2" height="16" rx="1"/></svg>
         </div>
@@ -184,7 +189,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-pink)" href="/index.html#section-reseaux-sociaux">
+      <a class="carte-pole-accueil" id="pole-reseaux-sociaux" style="--pole-couleur:var(--brand-pink)" href="/index.html#section-reseaux-sociaux">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="6" r="2.6"/><circle cx="18" cy="18" r="2.6"/>
@@ -199,7 +204,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--good)" href="/index.html#tableau-de-bord">
+      <a class="carte-pole-accueil" id="pole-resultat" style="--pole-couleur:var(--good)" href="/index.html#tableau-de-bord">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="3,17 9,11 13,14 20,5"/><polyline points="15,5 20,5 20,10"/>
@@ -213,7 +218,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-cyan)" href="/index.html#realisations">
+      <a class="carte-pole-accueil" id="pole-realisations" style="--pole-couleur:var(--brand-cyan)" href="/index.html#realisations">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/>
@@ -227,7 +232,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--brand-brown)" href="/index.html#comptabilite">
+      <a class="carte-pole-accueil" id="pole-comptabilite" style="--pole-couleur:var(--brand-brown)" href="/index.html#comptabilite">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 7l2-4h14l2 4"/><line x1="9" y1="12" x2="15" y2="12"/>
@@ -241,7 +246,7 @@
         <span class="pole-chevron">→</span>
       </a>
 
-      <a class="carte-pole-accueil" style="--pole-couleur:var(--ink-muted)" href="/index.html#systeme">
+      <a class="carte-pole-accueil" id="pole-systeme" style="--pole-couleur:var(--ink-muted)" href="/index.html#systeme">
         <div class="pole-icone">
           <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round">
             <circle cx="12" cy="12" r="3" fill="#fff" stroke="none"/>
@@ -309,7 +314,7 @@
     <a class="cab-feuille-bas-lien" href="/index.html#reseaux-sociaux">Réseaux sociaux</a>
   </div>
 
-  <script src="/accueil.js?v=4"></script>
+  <script src="/accueil.js?v=5"></script>
   <script src="/navigation.js?v=6"></script>
   <script src="/morgane.js?v=4"></script>
 </body>
