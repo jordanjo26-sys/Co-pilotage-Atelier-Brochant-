@@ -74,6 +74,25 @@
       font-weight: 600;
     }
     button:disabled { opacity: 0.6; }
+    .champ-mdp { position: relative; margin-top: 6px; }
+    .champ-mdp input { margin-top: 0; padding-right: 40px; }
+    .champ-mdp button {
+      position: absolute;
+      right: 2px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 34px;
+      height: 34px;
+      margin: 0;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: #78829C;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .champ-mdp button svg { width: 18px; height: 18px; }
     .erreur {
       margin: 0 0 14px;
       padding: 10px 12px;
@@ -105,7 +124,13 @@
       </label>
       <label>
         Mot de passe
-        <input name="motDePasse" type="password" autocomplete="current-password" required />
+        <div class="champ-mdp">
+          <input id="champ-mot-de-passe" name="motDePasse" type="password" autocomplete="current-password" required />
+          <button type="button" id="bouton-oeil" aria-label="Afficher le mot de passe" aria-pressed="false">
+            <svg id="icone-oeil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg id="icone-oeil-barre" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none"><path d="M17.9 17.9A10.6 10.6 0 0 1 12 19c-7 0-11-7-11-7a19.4 19.4 0 0 1 4.2-5.1M9.9 5.2A10.4 10.4 0 0 1 12 5c7 0 11 7 11 7a19.6 19.6 0 0 1-2.5 3.5M14.1 14.1a3 3 0 1 1-4.2-4.2"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+        </div>
       </label>
       <button type="submit">Se connecter</button>
     </form>
@@ -156,6 +181,29 @@
       var formulaire = document.getElementById("formulaire-connexion");
       var erreur = document.getElementById("erreur-connexion");
       var patiente = document.getElementById("patiente");
+
+      // Bouton "oeil" pour verifier ce qu'on a tape (demande explicite de
+      // l'utilisateur) : change juste le type du champ, aucun impact sur
+      // l'autocomplete/enregistrement natif du mot de passe par le
+      // navigateur (voir autocomplete="current-password" ci-dessus, qui
+      // est ce qui permet a Safari de proposer de l'enregistrer).
+      var boutonOeil = document.getElementById("bouton-oeil");
+      var iconeOeil = document.getElementById("icone-oeil");
+      var iconeOeilBarre = document.getElementById("icone-oeil-barre");
+      var champMotDePasse = document.getElementById("champ-mot-de-passe");
+      boutonOeil.addEventListener("click", function () {
+        // style.display explicite plutot que la propriete/attribut "hidden" :
+        // constate a la verification locale, Chromium n'applique PAS
+        // [hidden]{display:none} a un <svg> racine (son modele de rendu
+        // propre ne reprend pas cette regle UA HTML) - les deux icones
+        // restaient affichees cote a cote avec "hidden" seul.
+        var affiche = champMotDePasse.type === "text";
+        champMotDePasse.type = affiche ? "password" : "text";
+        iconeOeil.style.display = affiche ? "block" : "none";
+        iconeOeilBarre.style.display = affiche ? "none" : "block";
+        boutonOeil.setAttribute("aria-pressed", String(!affiche));
+        boutonOeil.setAttribute("aria-label", affiche ? "Afficher le mot de passe" : "Masquer le mot de passe");
+      });
 
       // Deja connecte sur cet appareil (IndexedDB non vide) : retour direct
       // a l'app, jamais de formulaire affiche une deuxieme fois.
