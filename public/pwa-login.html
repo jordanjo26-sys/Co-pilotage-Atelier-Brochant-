@@ -232,15 +232,23 @@
             return ecrireAutorisation(valeurAutorisation);
           })
           .then(function () {
-            // Recharge cette page (toujours accessible sans mot de passe)
-            // plutot que d'aller directement sur /accueil.html : a la
-            // toute premiere connexion, le service worker vient tout juste
-            // de s'enregistrer et ne controle pas encore forcement cette
-            // page - la verification en haut de ce script, elle, s'execute
-            // sur une NOUVELLE navigation et redirigera alors vers
-            // /accueil.html une fois le service worker pret a joindre
-            // l'autorisation automatiquement.
-            location.reload();
+            // Navigue directement vers l'app, jamais un rechargement de
+            // cette meme page de connexion : signale par l'utilisateur
+            // (decembre 2026), Safari ne proposait jamais d'enregistrer
+            // l'identifiant/mot de passe - tres probablement parce que
+            // recharger pwa-login.html revenait a "revoir l'ecran de
+            // connexion juste apres l'avoir soumis", lu par son heuristique
+            // comme un echec plutot qu'une reussite. navigator.serviceWorker
+            // .ready garantit qu'un service worker actif existe deja pour
+            // intercepter CETTE navigation et y joindre l'autorisation tout
+            // juste enregistree, sans avoir besoin d'un rechargement
+            // prealable pour "amorcer" le controle.
+            if ("serviceWorker" in navigator) {
+              return navigator.serviceWorker.ready.then(function () {
+                location.replace("/accueil.html");
+              });
+            }
+            location.replace("/accueil.html");
           })
           .catch(function () {
             erreur.textContent = "Identifiant ou mot de passe incorrect.";
