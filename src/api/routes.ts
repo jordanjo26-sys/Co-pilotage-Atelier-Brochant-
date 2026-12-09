@@ -39,6 +39,7 @@ import {
 } from "../services/fournisseurs";
 import { enregistrerDocumentScanne, DocumentScanneError } from "../services/documentsScannes";
 import { pushEstConfigure, enregistrerAbonnement, supprimerAbonnement } from "../services/pushNotifications";
+import { identifiantsSiteValides } from "../services/authSite";
 import {
   creerSession as creerSessionVisio,
   listerSessions as listerSessionsVisio,
@@ -640,6 +641,20 @@ export function buildRouter(prisma: PrismaClient): Router {
       details: req.body,
     });
     res.status(204).end();
+  });
+
+  // Verification des identifiants du mot de passe nginx pour
+  // public/pwa-login.html (voir src/services/authSite.ts : pourquoi cette
+  // route-ci precisement, jamais /push/cle-publique avec un en-tete
+  // Authorization comme avant). Jamais de header WWW-Authenticate ici (une
+  // simple reponse JSON 401) : c'est ce qui empeche Safari d'ouvrir sa
+  // fenetre de connexion native par-dessus la page.
+  router.post("/auth-site/verifier", (req, res) => {
+    const { utilisateur, motDePasse } = req.body || {};
+    if (!identifiantsSiteValides(utilisateur, motDePasse)) {
+      return res.status(401).json({ ok: false });
+    }
+    res.json({ ok: true });
   });
 
   // Notifications push (Web Push) - voir src/services/pushNotifications.ts

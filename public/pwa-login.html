@@ -226,7 +226,19 @@
         var bouton = formulaire.querySelector("button[type=submit]");
         bouton.disabled = true;
 
-        fetch("/api/push/cle-publique", { headers: { Authorization: valeurAutorisation } })
+        // Verification via une route applicative dediee (jamais via un en-tete
+        // Authorization envoye a une route protegee par le mot de passe nginx) :
+        // un 401 de ce type-la declenche la fenetre de connexion NATIVE de
+        // Safari par-dessus cette page (constate en production, decembre 2026,
+        // juste apres validation du formulaire) - avant meme que ce code
+        // JS n'ait pu reagir, et empechant Safari de proposer d'enregistrer le
+        // mot de passe sur CETTE page. Voir src/services/authSite.ts et la
+        // route POST /api/auth-site/verifier (jamais de WWW-Authenticate).
+        fetch("/api/auth-site/verifier", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ utilisateur: utilisateur, motDePasse: motDePasse }),
+        })
           .then(function (reponse) {
             if (!reponse.ok) throw new Error("Identifiants incorrects.");
             return ecrireAutorisation(valeurAutorisation);

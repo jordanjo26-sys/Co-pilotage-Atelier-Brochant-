@@ -193,6 +193,8 @@ STRIPE_API_KEY=
 SYNEC_URL=
 SYNEC_IDENTIFIANT=
 SYNEC_MOT_DE_PASSE=
+SITE_AUTH_USER=
+SITE_AUTH_PASSWORD=
 EOF
   echo "-- .env cree avec des secrets generes automatiquement (mot de passe base, cle de chiffrement)."
   echo "-- Completer GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (voir docs/mise-en-service.md) puis relancer ce script ou 'systemctl restart copilote-brochant'."
@@ -503,6 +505,20 @@ if [ -n "$SITE_AUTH_USER_ARG" ] && [ -n "$SITE_AUTH_PASSWORD_ARG" ]; then
   chmod 640 /etc/nginx/.htpasswd
   chown root:www-data /etc/nginx/.htpasswd
   echo "-- Protection par mot de passe (re)configuree."
+  # Memes identifiants, ecrits aussi dans le .env de l'app (en clair, pas le
+  # hash apr1 ci-dessus) : src/services/authSite.ts les compare directement,
+  # pour que public/pwa-login.html puisse les verifier sans jamais passer
+  # par une reponse HTTP 401 + WWW-Authenticate (voir ce fichier).
+  if grep -q '^SITE_AUTH_USER=' "$ENV_FILE" 2>/dev/null; then
+    sed -i "s#^SITE_AUTH_USER=.*#SITE_AUTH_USER=${SITE_AUTH_USER_ARG}#" "$ENV_FILE"
+  else
+    echo "SITE_AUTH_USER=${SITE_AUTH_USER_ARG}" >> "$ENV_FILE"
+  fi
+  if grep -q '^SITE_AUTH_PASSWORD=' "$ENV_FILE" 2>/dev/null; then
+    sed -i "s#^SITE_AUTH_PASSWORD=.*#SITE_AUTH_PASSWORD=${SITE_AUTH_PASSWORD_ARG}#" "$ENV_FILE"
+  else
+    echo "SITE_AUTH_PASSWORD=${SITE_AUTH_PASSWORD_ARG}" >> "$ENV_FILE"
+  fi
 else
   echo "-- SITE_AUTH_USER/SITE_AUTH_PASSWORD non fournis : protection non modifiee."
 fi
@@ -640,10 +656,14 @@ ${AUTH_BASIC_CONF}
     # l'erreur 401 brute). manifest.json/sw.js/icones et le petit ecran de
     # connexion pwa-login.html doivent donc rester accessibles sans ce mot
     # de passe ; pwa-login.html verifie lui-meme les identifiants aupres de
-    # l'API protegee et les fait ensuite porter par le service worker sur
-    # chaque requete ulterieure (voir public/pwa-login.html, public/sw.js) -
-    # aucune des pages/donnees reelles de l'application n'est exposee ici.
-    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js)\$ {
+    # /api/auth-site/verifier (src/services/authSite.ts, jamais protegee par
+    # auth_basic - EXPRES, pour ne jamais produire de 401+WWW-Authenticate
+    # qui ferait apparaitre la fenetre de connexion NATIVE de Safari
+    # par-dessus cette page, constate en production decembre 2026) puis les
+    # fait porter par le service worker sur chaque requete ulterieure (voir
+    # public/pwa-login.html, public/sw.js) - aucune des pages/donnees
+    # reelles de l'application n'est exposee ici.
+    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js|api/auth-site/verifier)\$ {
         auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
