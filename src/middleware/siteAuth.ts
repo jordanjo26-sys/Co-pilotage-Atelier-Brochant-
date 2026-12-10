@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
+import { identifiantsSiteValides } from "../services/authSite";
 
 /**
  * Remplace l'ancienne protection par mot de passe nginx (HTTP Basic Auth)
@@ -101,9 +102,30 @@ const CHEMINS_EXEMPTES = [
   /^\/telephonie(\/|$)/,
 ];
 
+// Accepte AUSSI un en-tete "Authorization: Basic" classique, en plus du
+// cookie - utile aux appels scriptes (ex. curl --netrc-file pour les
+// verifications horaires automatisees) qui ne portent pas de cookie de
+// navigateur. Jamais de header WWW-Authenticate en reponse (voir
+// exigerAuthSite ci-dessous) : un en-tete Authorization errone ou absent
+// se solde par la meme redirection/401 silencieux qu'un cookie absent,
+// jamais par une fenetre de connexion native cote navigateur.
+function basicAuthValide(req: Request): boolean {
+  const entete = req.headers.authorization;
+  if (!entete || !entete.startsWith("Basic ")) return false;
+  let decode: string;
+  try {
+    decode = Buffer.from(entete.slice("Basic ".length), "base64").toString("utf-8");
+  } catch {
+    return false;
+  }
+  const index = decode.indexOf(":");
+  if (index === -1) return false;
+  return identifiantsSiteValides(decode.slice(0, index), decode.slice(index + 1));
+}
+
 export function exigerAuthSite(req: Request, res: Response, next: NextFunction): void {
   if (CHEMINS_EXEMPTES.some((motif) => motif.test(req.path))) return next();
-  if (sessionSiteValide(req)) return next();
+  if (sessionSiteValide(req) || basicAuthValide(req)) return next();
 
   if (req.path.startsWith("/api/")) {
     res.status(401).json({ erreur: "Non authentifie." });
