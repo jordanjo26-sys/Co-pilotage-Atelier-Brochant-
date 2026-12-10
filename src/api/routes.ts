@@ -40,6 +40,7 @@ import {
 import { enregistrerDocumentScanne, DocumentScanneError } from "../services/documentsScannes";
 import { pushEstConfigure, enregistrerAbonnement, supprimerAbonnement } from "../services/pushNotifications";
 import { identifiantsSiteValides } from "../services/authSite";
+import { definirCookieSiteAuth, sessionSiteValide } from "../middleware/siteAuth";
 import {
   creerSession as creerSessionVisio,
   listerSessions as listerSessionsVisio,
@@ -664,18 +665,31 @@ export function buildRouter(prisma: PrismaClient): Router {
     res.status(204).end();
   });
 
-  // Verification des identifiants du mot de passe nginx pour
-  // public/pwa-login.html (voir src/services/authSite.ts : pourquoi cette
-  // route-ci precisement, jamais /push/cle-publique avec un en-tete
-  // Authorization comme avant). Jamais de header WWW-Authenticate ici (une
-  // simple reponse JSON 401) : c'est ce qui empeche Safari d'ouvrir sa
-  // fenetre de connexion native par-dessus la page.
+  // Verification des identifiants du mot de passe du site pour
+  // public/pwa-login.html (voir src/services/authSite.ts). Jamais de header
+  // WWW-Authenticate ici (une simple reponse JSON 401) : c'est ce qui
+  // empeche Safari d'ouvrir sa fenetre de connexion native par-dessus la
+  // page. Pose un cookie de session (src/middleware/siteAuth.ts) plutot que
+  // de faire porter l'autorisation par le service worker : un cookie est
+  // attache AUTOMATIQUEMENT par le navigateur a chaque requete, sans
+  // dependre d'un service worker qui peut cesser d'etre actif a tout moment
+  // sur iOS, meme en pleine utilisation de l'app (constate en production,
+  // decembre 2026, via /api/diagnostic-pwa).
   router.post("/auth-site/verifier", (req, res) => {
     const { utilisateur, motDePasse } = req.body || {};
     if (!identifiantsSiteValides(utilisateur, motDePasse)) {
       return res.status(401).json({ ok: false });
     }
+    definirCookieSiteAuth(res);
     res.json({ ok: true });
+  });
+
+  // Permet a pwa-login.html de savoir, des son chargement, si une session
+  // valide existe deja (cookie present) pour sauter directement vers l'app
+  // sans reafficher le formulaire - sans jamais exposer le cookie lui-meme
+  // a ce script (httpOnly).
+  router.get("/auth-site/statut", (req, res) => {
+    res.json({ authentifie: sessionSiteValide(req) });
   });
 
   // Notifications push (Web Push) - voir src/services/pushNotifications.ts

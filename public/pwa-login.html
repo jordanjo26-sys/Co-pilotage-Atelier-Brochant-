@@ -16,19 +16,21 @@
   <meta name="apple-mobile-web-app-title" content="Copilote" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <!--
-    Amorce de l'app installee sur l'ecran d'accueil (PWA) : en mode
-    autonome, iOS n'affiche jamais la fenetre de connexion native pour le
-    mot de passe nginx qui protege le reste du site (limitation reelle de
-    WebKit, pas un bug applicatif - constatee en production decembre 2026).
-    Cette page reste donc volontairement autonome (CSS inline, aucune
-    dependance a /styles.css ni a l'API hors verification) : elle demande
-    une seule fois l'identifiant/mot de passe du site, les verifie aupres
-    de l'API deja protegee, puis les enregistre dans l'IndexedDB privee de
-    CET appareil (jamais dans un fichier recuperable, jamais transmis
-    ailleurs). Le service worker (voir sw.js) les relit ensuite depuis
-    cette meme IndexedDB pour les joindre automatiquement a chaque requete
-    suivante - la protection par mot de passe reste entiere, seule son
-    invite est deplacee ici une fois pour toutes sur cet appareil.
+    Amorce de l'app installee sur l'ecran d'accueil (PWA) : verifie
+    l'identifiant/mot de passe du site aupres de l'API (src/services/
+    authSite.ts), qui pose en retour un cookie de session httpOnly (voir
+    src/middleware/siteAuth.ts) - le navigateur l'attache ensuite
+    AUTOMATIQUEMENT a chaque requete suivante (navigation, image, script...),
+    sans aucune logique JS cote page. Ancienne version : l'autorisation
+    etait enregistree dans l'IndexedDB de cette page et rejouee par le
+    service worker (voir l'historique de sw.js) - abandonne car un outil de
+    diagnostic automatique (/api/diagnostic-pwa) a prouve qu'iOS peut mettre
+    fin au service worker d'une app installee MEME PENDANT qu'elle reste
+    ouverte au premier plan, pas seulement entre deux lancements, faisant
+    reapparaitre par intermittence la fenetre de connexion NATIVE de Safari
+    (signale a repetition par l'utilisateur, decembre 2026). Un cookie ne
+    depend d'aucun service worker : c'est le navigateur lui-meme, pas notre
+    code, qui l'attache a chaque requete.
   -->
   <style>
     :root { color-scheme: light; }
@@ -146,72 +148,12 @@
 
   <script>
     (function () {
-      var DB_NOM = "copilote-auth";
-      var MAGASIN = "creds";
-
-      function ouvrirBase() {
-        return new Promise(function (resoudre, rejeter) {
-          var requete = indexedDB.open(DB_NOM, 1);
-          requete.onupgradeneeded = function () {
-            requete.result.createObjectStore(MAGASIN);
-          };
-          requete.onsuccess = function () { resoudre(requete.result); };
-          requete.onerror = function () { rejeter(requete.error); };
-        });
-      }
-
-      function lireAutorisation() {
-        return ouvrirBase().then(function (base) {
-          return new Promise(function (resoudre, rejeter) {
-            var tx = base.transaction(MAGASIN, "readonly");
-            var requete = tx.objectStore(MAGASIN).get("authorization");
-            requete.onsuccess = function () { resoudre(requete.result || null); };
-            requete.onerror = function () { rejeter(requete.error); };
-          });
-        });
-      }
-
-      function ecrireAutorisation(valeur) {
-        return ouvrirBase().then(function (base) {
-          return new Promise(function (resoudre, rejeter) {
-            var tx = base.transaction(MAGASIN, "readwrite");
-            tx.objectStore(MAGASIN).put(valeur, "authorization");
-            tx.oncomplete = function () { resoudre(); };
-            tx.onerror = function () { rejeter(tx.error); };
-          });
-        });
-      }
-
       if ("serviceWorker" in navigator) {
+        // Toujours utile pour les notifications push (voir sw.js,
+        // src/services/pushNotifications.ts) - n'a plus aucun role dans
+        // l'authentification, qui repose desormais sur un cookie de
+        // session (voir le commentaire HTML plus haut).
         navigator.serviceWorker.register("/sw.js").catch(function () {});
-      }
-
-      // Attend que le service worker controle reellement cette page avant de
-      // naviguer vers une page protegee par le mot de passe nginx - sans
-      // quoi la navigation part sans l'en-tete Authorization que SEUL le
-      // service worker ajoute (voir sw.js), et nginx repond 401, ce qui fait
-      // apparaitre la fenetre de connexion NATIVE de Safari par-dessus
-      // cette page (signale plusieurs fois par l'utilisateur, decembre
-      // 2026 : la fenetre grise revenait meme en relancant depuis l'icone
-      // installee). Bug reel trouve en relisant ce fichier : le cas "deja
-      // connecte" ci-dessous naviguait IMMEDIATEMENT des la lecture
-      // d'IndexedDB, sans jamais attendre le service worker - contrairement
-      // au formulaire de connexion un peu plus bas, qui l'attendait deja.
-      // Sur un lancement a froid de l'app installee (apres qu'iOS a evince
-      // le service worker de la memoire, ce qu'il fait assez agressivement
-      // pour les apps d'ecran d'accueil), sa reactivation peut prendre un
-      // instant - d'ou l'echec intermittent, jamais systematique. Delai
-      // maximum de secours (3s) : si le service worker ne devient jamais
-      // pret (echec d'enregistrement), on navigue quand meme plutot que de
-      // bloquer indefiniment sur "Connexion en cours...".
-      function attendreServiceWorkerPret() {
-        if (!("serviceWorker" in navigator)) return Promise.resolve();
-        return Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise(function (resoudre) {
-            setTimeout(resoudre, 3000);
-          }),
-        ]);
       }
 
       var formulaire = document.getElementById("formulaire-connexion");
@@ -220,27 +162,17 @@
 
       // Diagnostic AUTOMATIQUE (voir /api/diagnostic-pwa, src/api/routes.ts) :
       // envoye a chaque chargement de cette page, sans aucune action de
-      // l'utilisateur - demande explicite de l'utilisateur, decembre 2026
-      // ("je peux pas m'amuser a faire des captures d'ecran toute la
-      // journee"). Permet de savoir, pour un lancement donne, si l'app est en
-      // mode autonome (icone) ou dans Safari, si le service worker controle
-      // deja la page a cet instant, et si une autorisation est deja
-      // enregistree - sans attendre que l'utilisateur filme son telephone.
-      lireAutorisation()
-        .then(function (valeurAutorisation) {
-          fetch("/api/diagnostic-pwa", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              moment: "pwa-login-chargement",
-              url: location.href,
-              standalone: window.navigator.standalone === true,
-              controleurServiceWorker: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
-              autorisationPresente: !!valeurAutorisation,
-            }),
-          }).catch(function () {});
-        })
-        .catch(function () {});
+      // l'utilisateur. Conserve meme apres le passage au cookie de session,
+      // utile pour confirmer le mode (autonome ou Safari) a chaque ouverture.
+      fetch("/api/diagnostic-pwa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          moment: "pwa-login-chargement",
+          url: location.href,
+          standalone: window.navigator.standalone === true,
+        }),
+      }).catch(function () {});
 
       // Bouton "oeil" pour verifier ce qu'on a tape (demande explicite de
       // l'utilisateur) : change juste le type du champ, aucun impact sur
@@ -265,16 +197,17 @@
         boutonOeil.setAttribute("aria-label", affiche ? "Afficher le mot de passe" : "Masquer le mot de passe");
       });
 
-      // Deja connecte sur cet appareil (IndexedDB non vide) : retour direct
-      // a l'app, jamais de formulaire affiche une deuxieme fois.
-      lireAutorisation()
-        .then(function (valeur) {
-          if (valeur) {
+      // Deja connecte sur cet appareil (cookie de session valide) : retour
+      // direct a l'app, jamais de formulaire affiche une deuxieme fois.
+      // Le cookie lui-meme est httpOnly (illisible depuis ce script), d'ou
+      // ce petit aller-retour serveur plutot qu'une lecture locale.
+      fetch("/api/auth-site/statut")
+        .then(function (reponse) { return reponse.json(); })
+        .then(function (donnees) {
+          if (donnees && donnees.authentifie) {
             patiente.hidden = false;
             formulaire.hidden = true;
-            return attendreServiceWorkerPret().then(function () {
-              location.replace("/accueil.html");
-            });
+            location.replace("/accueil.html");
           }
         })
         .catch(function () {});
@@ -284,18 +217,16 @@
         erreur.hidden = true;
         var utilisateur = formulaire.utilisateur.value;
         var motDePasse = formulaire.motDePasse.value;
-        var valeurAutorisation = "Basic " + btoa(utilisateur + ":" + motDePasse);
         var bouton = formulaire.querySelector("button[type=submit]");
         bouton.disabled = true;
 
         // Verification via une route applicative dediee (jamais via un en-tete
-        // Authorization envoye a une route protegee par le mot de passe nginx) :
-        // un 401 de ce type-la declenche la fenetre de connexion NATIVE de
-        // Safari par-dessus cette page (constate en production, decembre 2026,
-        // juste apres validation du formulaire) - avant meme que ce code
-        // JS n'ait pu reagir, et empechant Safari de proposer d'enregistrer le
-        // mot de passe sur CETTE page. Voir src/services/authSite.ts et la
-        // route POST /api/auth-site/verifier (jamais de WWW-Authenticate).
+        // Authorization envoye a une route protegee cote nginx) : un 401 de ce
+        // type-la declenche la fenetre de connexion NATIVE de Safari par-dessus
+        // la page (constate en production, decembre 2026). Cette route pose en
+        // retour le cookie de session (voir src/middleware/siteAuth.ts) : rien
+        // d'autre a faire cote JS, le navigateur l'enverra desormais seul avec
+        // chaque requete.
         fetch("/api/auth-site/verifier", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -303,24 +234,14 @@
         })
           .then(function (reponse) {
             if (!reponse.ok) throw new Error("Identifiants incorrects.");
-            return ecrireAutorisation(valeurAutorisation);
-          })
-          .then(function () {
-            // Navigue directement vers l'app, jamais un rechargement de
-            // cette meme page de connexion : signale par l'utilisateur
-            // (decembre 2026), Safari ne proposait jamais d'enregistrer
-            // l'identifiant/mot de passe - tres probablement parce que
-            // recharger pwa-login.html revenait a "revoir l'ecran de
-            // connexion juste apres l'avoir soumis", lu par son heuristique
-            // comme un echec plutot qu'une reussite. attendreServiceWorkerPret()
-            // garantit qu'un service worker actif existe deja pour
-            // intercepter CETTE navigation et y joindre l'autorisation tout
-            // juste enregistree, sans avoir besoin d'un rechargement
-            // prealable pour "amorcer" le controle (avec un filet de
-            // secours : voir la definition de cette fonction plus haut).
-            return attendreServiceWorkerPret().then(function () {
-              location.replace("/accueil.html");
-            });
+            // Navigue directement vers l'app, jamais un rechargement de cette
+            // meme page de connexion : signale par l'utilisateur (decembre
+            // 2026), Safari ne proposait jamais d'enregistrer l'identifiant/
+            // mot de passe - tres probablement parce que recharger
+            // pwa-login.html revenait a "revoir l'ecran de connexion juste
+            // apres l'avoir soumis", lu par son heuristique comme un echec
+            // plutot qu'une reussite.
+            location.replace("/accueil.html");
           })
           .catch(function () {
             erreur.textContent = "Identifiant ou mot de passe incorrect.";

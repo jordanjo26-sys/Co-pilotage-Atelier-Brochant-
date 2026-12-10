@@ -13,6 +13,7 @@ import { buildArchiveComptableRouter } from "./api/archiveComptableRoutes";
 import { obtenirActiviteParToken, construireGaleriePageHtml } from "./services/realisations";
 import { construireVisioClientPageHtml, obtenirJetonPourClient, VisioError } from "./services/visio";
 import { installerRelaisVocal } from "./services/relaisVocal";
+import { exigerAuthSite } from "./middleware/siteAuth";
 import {
   demarrerSurveillanceGmail,
   demarrerRecapQuotidien,
@@ -38,6 +39,11 @@ const PORT = Number(process.env.PORT) || 3000;
 // administrative") - 15mb laisse une marge confortable au-dessus de la
 // limite de taille appliquee cote route (voir /morgane/message).
 app.use(express.json({ limit: "15mb" }));
+// Protection par mot de passe du site (voir src/middleware/siteAuth.ts) :
+// remplace l'ancienne protection nginx (HTTP Basic Auth) + service worker,
+// devenue peu fiable sur iOS (voir ce fichier pour le detail). Doit venir
+// AVANT tous les routeurs et le servi statique ci-dessous.
+app.use(exigerAuthSite);
 app.use("/api", buildRouter(prisma));
 app.use("/api/prospection", buildProspectionRouter(prisma));
 app.use("/api/prospection/suivi", buildProspectionTrackingRouter(prisma));

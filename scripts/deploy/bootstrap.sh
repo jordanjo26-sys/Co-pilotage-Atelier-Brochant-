@@ -492,23 +492,18 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl reload nginx
 
-echo "== Protection d'acces (HTTP Basic Auth) =="
-# Le site n'a pas d'authentification propre (pas de compte utilisateur) et
-# expose des donnees financieres : une protection par mot de passe partage
-# au niveau de nginx couvre ce manque en attendant une vraie authentification
-# applicative. Ne fait rien si les secrets ne sont pas fournis (ex. avant
-# leur creation dans GitHub), et ne desactive pas une protection deja en
-# place dans ce cas (le fichier .htpasswd existant est conserve tel quel).
+echo "== Protection d'acces (mot de passe applicatif) =="
+# Le site n'a pas de compte utilisateur individuel et expose des donnees
+# financieres : un mot de passe partage couvre ce manque en attendant une
+# vraie authentification applicative. Verifie desormais entierement par
+# l'app elle-meme via un cookie de session (voir src/middleware/
+# siteAuth.ts, src/services/authSite.ts) - plus par nginx (HTTP Basic
+# Auth, abandonne : peu fiable sur iOS avec le service worker qui portait
+# l'autorisation, voir l'historique de public/sw.js). Ne fait rien si les
+# secrets ne sont pas fournis (ex. avant leur creation dans GitHub), et ne
+# touche pas aux identifiants deja en place dans l'.env dans ce cas.
 if [ -n "$SITE_AUTH_USER_ARG" ] && [ -n "$SITE_AUTH_PASSWORD_ARG" ]; then
-  HASH=$(openssl passwd -apr1 "$SITE_AUTH_PASSWORD_ARG")
-  printf '%s:%s\n' "$SITE_AUTH_USER_ARG" "$HASH" > /etc/nginx/.htpasswd
-  chmod 640 /etc/nginx/.htpasswd
-  chown root:www-data /etc/nginx/.htpasswd
-  echo "-- Protection par mot de passe (re)configuree."
-  # Memes identifiants, ecrits aussi dans le .env de l'app (en clair, pas le
-  # hash apr1 ci-dessus) : src/services/authSite.ts les compare directement,
-  # pour que public/pwa-login.html puisse les verifier sans jamais passer
-  # par une reponse HTTP 401 + WWW-Authenticate (voir ce fichier).
+  echo "-- Mot de passe applicatif (re)configure."
   if grep -q '^SITE_AUTH_USER=' "$ENV_FILE" 2>/dev/null; then
     sed -i "s#^SITE_AUTH_USER=.*#SITE_AUTH_USER=${SITE_AUTH_USER_ARG}#" "$ENV_FILE"
   else
@@ -544,12 +539,6 @@ certbot certonly --webroot -w "$CERTBOT_WEBROOT" "${CERT_DOMAINS[@]}" --expand \
   || echo "-- Echec de l'obtention du certificat (DNS pas encore propage ?). L'appli reste servie en HTTP, on reessaiera au prochain deploiement."
 
 echo "== Reverse proxy nginx (HTTPS si le certificat est disponible) =="
-AUTH_BASIC_CONF=""
-if [ -f /etc/nginx/.htpasswd ]; then
-  AUTH_BASIC_CONF="
-    auth_basic \"Zone protegee\";
-    auth_basic_user_file /etc/nginx/.htpasswd;"
-fi
 if [ -f "$CERT_DIR/fullchain.pem" ]; then
   cat > /etc/nginx/sites-available/copilote-brochant <<EOF
 server {
@@ -601,13 +590,11 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-${AUTH_BASIC_CONF}
 
     # Webhooks Twilio (standard telephonique IA) : Twilio ne peut pas saisir
     # le mot de passe du site, chaque requete est authentifiee par sa
     # signature Twilio cote application (src/api/telephonieRoutes.ts).
     location /telephonie/ {
-        auth_basic off;
         # Relais vocal temps reel (WebSocket Twilio ConversationRelay,
         # /telephonie/relais) : passage en WebSocket et connexion longue
         # (duree d'un appel).
@@ -639,7 +626,6 @@ ${AUTH_BASIC_CONF}
     # ce meme processus de validation de marque - son robot ne peut pas non
     # plus s'authentifier derriere le mot de passe.
     location ~ ^/(a-propos\.html|confidentialite\.html|conditions\.html|logo\.png|logo-marque\.png|google[A-Za-z0-9]+\.html)\$ {
-        auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
@@ -649,22 +635,13 @@ ${AUTH_BASIC_CONF}
         proxy_set_header X-Forwarded-Proto \$scheme;
     }
 
-    # Amorce de l'app installee sur l'ecran d'accueil (PWA) : en mode
-    # autonome, iOS n'affiche jamais la fenetre de connexion native pour le
-    # mot de passe nginx (limitation reelle de WebKit, constatee en
-    # production decembre 2026 - l'icone installee tombait directement sur
-    # l'erreur 401 brute). manifest.json/sw.js/icones et le petit ecran de
-    # connexion pwa-login.html doivent donc rester accessibles sans ce mot
-    # de passe ; pwa-login.html verifie lui-meme les identifiants aupres de
-    # /api/auth-site/verifier (src/services/authSite.ts, jamais protegee par
-    # auth_basic - EXPRES, pour ne jamais produire de 401+WWW-Authenticate
-    # qui ferait apparaitre la fenetre de connexion NATIVE de Safari
-    # par-dessus cette page, constate en production decembre 2026) puis les
-    # fait porter par le service worker sur chaque requete ulterieure (voir
-    # public/pwa-login.html, public/sw.js) - aucune des pages/donnees
-    # reelles de l'application n'est exposee ici.
-    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js|api/auth-site/verifier|api/diagnostic-pwa)\$ {
-        auth_basic off;
+    # Amorce de l'app installee sur l'ecran d'accueil (PWA) : nginx ne fait
+    # plus aucune verification de mot de passe (ni ici ni ailleurs - voir
+    # src/middleware/siteAuth.ts, qui en est desormais seul responsable, via
+    # un cookie de session). Ce bloc ne sert donc plus qu'au routage normal
+    # vers l'app ; conserve surtout pour ne pas dupliquer la configuration
+    # proxy_pass ci-dessous.
+    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js|api/auth-site/verifier|api/auth-site/statut|api/diagnostic-pwa)\$ {
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
@@ -675,7 +652,6 @@ ${AUTH_BASIC_CONF}
     }
 
     location /icons/ {
-        auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
@@ -692,7 +668,6 @@ ${AUTH_BASIC_CONF}
     # /telephonie/ pour Twilio. Contenu destine a etre rendu public par la
     # publication elle-meme, donc pas de regression de confidentialite.
     location /media-publics/ {
-        auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
@@ -709,7 +684,6 @@ ${AUTH_BASIC_CONF}
     # Les images qu'elle affiche sont deja sous /media-publics/ ci-dessus,
     # donc deja exemptees.
     location /galerie-realisations/ {
-        auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
@@ -727,7 +701,6 @@ ${AUTH_BASIC_CONF}
     # client se connecte directement a LiveKit Cloud) : seul l'appel pour
     # obtenir son jeton (/visio-client/:token/jeton) transite ici.
     location /visio-client/ {
-        auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;
         proxy_http_version 1.1;
