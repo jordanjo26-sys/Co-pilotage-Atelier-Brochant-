@@ -178,6 +178,34 @@
         navigator.serviceWorker.register("/sw.js").catch(function () {});
       }
 
+      // Attend que le service worker controle reellement cette page avant de
+      // naviguer vers une page protegee par le mot de passe nginx - sans
+      // quoi la navigation part sans l'en-tete Authorization que SEUL le
+      // service worker ajoute (voir sw.js), et nginx repond 401, ce qui fait
+      // apparaitre la fenetre de connexion NATIVE de Safari par-dessus
+      // cette page (signale plusieurs fois par l'utilisateur, decembre
+      // 2026 : la fenetre grise revenait meme en relancant depuis l'icone
+      // installee). Bug reel trouve en relisant ce fichier : le cas "deja
+      // connecte" ci-dessous naviguait IMMEDIATEMENT des la lecture
+      // d'IndexedDB, sans jamais attendre le service worker - contrairement
+      // au formulaire de connexion un peu plus bas, qui l'attendait deja.
+      // Sur un lancement a froid de l'app installee (apres qu'iOS a evince
+      // le service worker de la memoire, ce qu'il fait assez agressivement
+      // pour les apps d'ecran d'accueil), sa reactivation peut prendre un
+      // instant - d'ou l'echec intermittent, jamais systematique. Delai
+      // maximum de secours (3s) : si le service worker ne devient jamais
+      // pret (echec d'enregistrement), on navigue quand meme plutot que de
+      // bloquer indefiniment sur "Connexion en cours...".
+      function attendreServiceWorkerPret() {
+        if (!("serviceWorker" in navigator)) return Promise.resolve();
+        return Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise(function (resoudre) {
+            setTimeout(resoudre, 3000);
+          }),
+        ]);
+      }
+
       var formulaire = document.getElementById("formulaire-connexion");
       var erreur = document.getElementById("erreur-connexion");
       var patiente = document.getElementById("patiente");
@@ -212,7 +240,9 @@
           if (valeur) {
             patiente.hidden = false;
             formulaire.hidden = true;
-            location.replace("/accueil.html");
+            return attendreServiceWorkerPret().then(function () {
+              location.replace("/accueil.html");
+            });
           }
         })
         .catch(function () {});
@@ -250,17 +280,15 @@
             // l'identifiant/mot de passe - tres probablement parce que
             // recharger pwa-login.html revenait a "revoir l'ecran de
             // connexion juste apres l'avoir soumis", lu par son heuristique
-            // comme un echec plutot qu'une reussite. navigator.serviceWorker
-            // .ready garantit qu'un service worker actif existe deja pour
+            // comme un echec plutot qu'une reussite. attendreServiceWorkerPret()
+            // garantit qu'un service worker actif existe deja pour
             // intercepter CETTE navigation et y joindre l'autorisation tout
             // juste enregistree, sans avoir besoin d'un rechargement
-            // prealable pour "amorcer" le controle.
-            if ("serviceWorker" in navigator) {
-              return navigator.serviceWorker.ready.then(function () {
-                location.replace("/accueil.html");
-              });
-            }
-            location.replace("/accueil.html");
+            // prealable pour "amorcer" le controle (avec un filet de
+            // secours : voir la definition de cette fonction plus haut).
+            return attendreServiceWorkerPret().then(function () {
+              location.replace("/accueil.html");
+            });
           })
           .catch(function () {
             erreur.textContent = "Identifiant ou mot de passe incorrect.";
