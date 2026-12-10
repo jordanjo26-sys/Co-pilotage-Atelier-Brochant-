@@ -210,6 +210,30 @@
       var erreur = document.getElementById("erreur-connexion");
       var patiente = document.getElementById("patiente");
 
+      // Diagnostic AUTOMATIQUE (voir /api/diagnostic-pwa, src/api/routes.ts) :
+      // envoye a chaque chargement de cette page, sans aucune action de
+      // l'utilisateur - demande explicite de l'utilisateur, decembre 2026
+      // ("je peux pas m'amuser a faire des captures d'ecran toute la
+      // journee"). Permet de savoir, pour un lancement donne, si l'app est en
+      // mode autonome (icone) ou dans Safari, si le service worker controle
+      // deja la page a cet instant, et si une autorisation est deja
+      // enregistree - sans attendre que l'utilisateur filme son telephone.
+      lireAutorisation()
+        .then(function (valeurAutorisation) {
+          fetch("/api/diagnostic-pwa", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              moment: "pwa-login-chargement",
+              url: location.href,
+              standalone: window.navigator.standalone === true,
+              controleurServiceWorker: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+              autorisationPresente: !!valeurAutorisation,
+            }),
+          }).catch(function () {});
+        })
+        .catch(function () {});
+
       // Bouton "oeil" pour verifier ce qu'on a tape (demande explicite de
       // l'utilisateur) : change juste le type du champ, aucun impact sur
       // l'autocomplete/enregistrement natif du mot de passe par le

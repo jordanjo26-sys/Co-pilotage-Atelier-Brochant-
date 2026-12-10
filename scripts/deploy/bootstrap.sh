@@ -663,7 +663,7 @@ ${AUTH_BASIC_CONF}
     # fait porter par le service worker sur chaque requete ulterieure (voir
     # public/pwa-login.html, public/sw.js) - aucune des pages/donnees
     # reelles de l'application n'est exposee ici.
-    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js|api/auth-site/verifier)\$ {
+    location ~ ^/(pwa-login\.html|manifest\.json|sw\.js|api/auth-site/verifier|api/diagnostic-pwa)\$ {
         auth_basic off;
         proxy_pass http://copilote_app;
         proxy_connect_timeout 2s;

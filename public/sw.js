@@ -52,12 +52,34 @@ function lireAutorisation() {
 // cela, l'app installee resterait bloquee sur une erreur 401 brute apres
 // la premiere connexion. Aucun effet sur l'usage navigateur classique
 // (Safari/Chrome), ou aucune valeur n'est jamais ecrite dans cette base.
+// Diagnostic AUTOMATIQUE (voir /api/diagnostic-pwa, src/api/routes.ts) de la
+// fenetre de connexion native qui revient par intermittence sur l'app
+// installee : a chaque navigation (chargement de page, pas une simple
+// requete d'API/image), enregistre si une autorisation etait presente au
+// moment ou le service worker a intercepte la requete - sans bloquer la
+// requete elle-meme et sans jamais passer par ce meme gestionnaire "fetch"
+// (sinon boucle infinie), d'ou l'exclusion explicite de son propre chemin.
+function signalerDiagnosticPwa(url, autorisationPresente) {
+  if (url.pathname === "/api/diagnostic-pwa") return;
+  fetch("/api/diagnostic-pwa", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      moment: "sw-fetch-navigate",
+      url: url.href,
+      autorisationPresente,
+      controleurServiceWorker: true,
+    }),
+  }).catch(() => {});
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
     lireAutorisation().then((autorisation) => {
+      if (event.request.mode === "navigate") signalerDiagnosticPwa(url, !!autorisation);
       if (!autorisation) return fetch(event.request);
       const entetes = new Headers(event.request.headers);
       entetes.set("Authorization", autorisation);

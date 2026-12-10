@@ -643,6 +643,27 @@ export function buildRouter(prisma: PrismaClient): Router {
     res.status(204).end();
   });
 
+  // Diagnostic AUTOMATIQUE (jamais declenche par l'utilisateur) de la fenetre
+  // de connexion native de Safari qui revient de facon intermittente sur
+  // l'app installee - voir public/pwa-login.html et public/sw.js. Capture a
+  // chaque chargement de pwa-login.html et a chaque navigation interceptee
+  // par le service worker : mode autonome ou non, presence d'une autorisation
+  // enregistree, service worker controlant deja la page ou non. Exemptee de
+  // nginx comme pwa-login.html (voir bootstrap.sh) pour fonctionner meme
+  // quand la navigation finit par un 401. Objectif explicite de l'utilisateur
+  // (decembre 2026, "je peux pas m'amuser a faire des captures d'ecran toute
+  // la journee") : comprendre ce qui se passe reellement sans qu'il ait besoin
+  // de filmer son telephone a chaque fois.
+  router.post("/diagnostic-pwa", async (req, res) => {
+    await logEvenement(prisma, {
+      evenement: "diagnostic_pwa",
+      action: `${req.body?.moment || "moment inconnu"} - ${req.body?.url || "URL inconnue"}`,
+      resultat: `autonome=${req.body?.standalone}, controleur_sw=${req.body?.controleurServiceWorker}, autorisation_presente=${req.body?.autorisationPresente}`,
+      details: req.body,
+    });
+    res.status(204).end();
+  });
+
   // Verification des identifiants du mot de passe nginx pour
   // public/pwa-login.html (voir src/services/authSite.ts : pourquoi cette
   // route-ci precisement, jamais /push/cle-publique avec un en-tete
