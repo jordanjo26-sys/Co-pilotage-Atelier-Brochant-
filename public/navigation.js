@@ -191,3 +191,62 @@ window.addEventListener("pageshow", (ev) => {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+
+// iOS peut mettre fin au service worker meme pendant que l'app reste
+// ouverte au premier plan (pas seulement entre deux lancements) : signale
+// par l'utilisateur, decembre 2026, la fenetre de connexion native du mot
+// de passe nginx surgissait EN PLEIN MILIEU de l'utilisation de l'app, pas
+// seulement au lancement - preuve directe via /api/diagnostic-pwa (voir
+// public/sw.js, src/api/routes.ts) : aucun evenement "sw-fetch-navigate"
+// n'etait enregistre pour cet incident, alors que ce code vit justement
+// dans le gestionnaire "fetch" du service worker - s'il n'est plus actif,
+// ce code ne s'execute tout simplement plus, et une navigation interne
+// (clic sur un lien vers une autre page de l'app) part alors sans l'en-tete
+// Authorization que lui seul ajoute. Deux filets complementaires :
+//
+// 1) Re-enregistrement (idempotent, gratuit si deja actif) a chaque retour
+//    au premier plan, pour relancer la reactivation AVANT meme le prochain
+//    clic, pendant le temps que l'utilisateur passe a lire l'ecran.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+});
+
+// 2) Attend que le service worker controle reellement la page avant toute
+//    navigation INTERNE (lien vers une autre page du site) - meme principe
+//    que public/pwa-login.html, avec un delai de secours plus court (800ms)
+//    pour ne pas rendre chaque clic perceptiblement plus lent dans le cas,
+//    tres majoritaire, ou le service worker est deja actif.
+function attendreServiceWorkerPret() {
+  if (!("serviceWorker" in navigator)) return Promise.resolve();
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((resoudre) => setTimeout(resoudre, 800)),
+  ]);
+}
+
+document.addEventListener(
+  "click",
+  (ev) => {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const lien = ev.target.closest("a[href]");
+    if (!lien || lien.target === "_blank" || lien.hasAttribute("download")) return;
+    let cible;
+    try {
+      cible = new URL(lien.href, location.href);
+    } catch (erreur) {
+      return;
+    }
+    if (cible.origin !== location.origin) return;
+    // Lien d'ancrage sur la MEME page (ex. "#section") : jamais une
+    // navigation a intercepter.
+    if (cible.pathname === location.pathname && cible.hash) return;
+
+    ev.preventDefault();
+    attendreServiceWorkerPret().then(() => {
+      location.href = lien.href;
+    });
+  },
+  true
+);
