@@ -7,6 +7,14 @@
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#3E72CE" />
   <link rel="icon" href="/logo.png" />
+  <!-- iOS ne lit pas fiablement icons[] du manifest pour "Sur l'ecran
+       d'accueil" : sans cette balise, il fabrique une icone par defaut (un
+       carre uni avec la premiere lettre du titre, "C") - constate en
+       production, decembre 2026. Meme balise que accueil.html/index.html. -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Copilote" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <!--
     Amorce de l'app installee sur l'ecran d'accueil (PWA) : en mode
     autonome, iOS n'affiche jamais la fenetre de connexion native pour le
