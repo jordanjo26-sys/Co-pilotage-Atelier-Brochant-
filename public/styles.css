@@ -518,6 +518,8 @@ button:disabled { opacity: 0.4; cursor: default; }
 .grille-cockpit-compacte .tuile .valeur { font-size: 17px; }
 .tuile-imports { --tuile-couleur: var(--brand-blue); }
 .tuile-anomalies { --tuile-couleur: var(--brand-violet); }
+.tuile-envoye { --tuile-couleur: var(--good); }
+.tuile-corriger { --tuile-couleur: var(--warning); }
 .tuile.alerte { --tuile-couleur: var(--critical); }
 .tuile-icone {
   position: relative;

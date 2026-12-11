@@ -179,6 +179,8 @@ const ICONES_TUILE = {
   anomalies: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>',
   encaissement: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7 7 7-7"/></svg>',
   decaissement: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7-7 7 7"/></svg>',
+  envoye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>',
+  corriger: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
 };
 
 // --- Navigation par onglets + indicateurs partages -------------------------
@@ -196,6 +198,15 @@ const etatIndicateurs = {
   relances: 0,
   facturesFournisseurs: 0,
   aValiderImports: 0,
+  // Demande explicite de l'utilisateur ("je ne vois pas d'un coup d'oeil
+  // les factures envoyees sur Dext, ni le nombre de documents a clarifier
+  // manuellement") : ces deux chiffres existaient deja (recapitulatif
+  // quotidien par e-mail / onglet Factures), mais jamais sur l'ecran
+  // d'accueil lui-meme. Alimentes par les chargeurs existants
+  // (chargerFacturesDextEnvoyees / chargerFacturesFournisseursUnifiees),
+  // jamais de nouvel appel reseau dedie.
+  facturesEnvoyeesDextAujourdhui: 0,
+  facturesACorriger: 0,
   gmailMotif: null,
   stripeMotif: null,
   synecMotif: null,
@@ -241,6 +252,7 @@ function mettreAJourActionsRequises() {
   if (etatIndicateurs.anomalies > 0) actions.push({ libelle: "document(s) à classer manuellement", compte: etatIndicateurs.anomalies, onglet: "fournisseurs" });
   if (etatIndicateurs.relances > 0) actions.push({ libelle: "relance(s) client à envoyer", compte: etatIndicateurs.relances, onglet: "factures" });
   if (etatIndicateurs.facturesFournisseurs > 0) actions.push({ libelle: "facture(s) fournisseur en attente d'envoi à Dext", compte: etatIndicateurs.facturesFournisseurs, onglet: "factures" });
+  if (etatIndicateurs.facturesACorriger > 0) actions.push({ libelle: "facture(s) fournisseur à corriger (montant manquant)", compte: etatIndicateurs.facturesACorriger, action: "allerVersFacturesACorriger()" });
   if (etatIndicateurs.aValiderImports > 0) actions.push({ libelle: "import(s) à vérifier", compte: etatIndicateurs.aValiderImports, onglet: "tresorerie" });
 
   if (actions.length === 0) {
@@ -251,13 +263,42 @@ function mettreAJourActionsRequises() {
   conteneur.innerHTML = actions
     .map(
       (a) => `
-    <button type="button" class="action-requise" onclick="basculerOnglet('${a.onglet}')">
+    <button type="button" class="action-requise" onclick="${a.action || `basculerOnglet('${a.onglet}')`}">
       <span class="pastille">${a.compte !== undefined ? a.compte : "!"}</span>
       <span class="libelle">${echapper(a.libelle)}</span>
       <span class="fleche">→</span>
     </button>`
     )
     .join("");
+}
+
+// Memes volumes/limites que le reste de "Actions requises" (un clic doit
+// mener directement a la bonne liste, pas seulement au bon onglet) :
+// bascule sur Factures (sous-ecran Fournisseurs, deja actif par defaut)
+// puis selectionne directement le segment "A corriger" du tableau unifie.
+function allerVersFacturesACorriger() {
+  basculerOnglet("factures");
+  requestAnimationFrame(() => {
+    document.querySelector('#ff-segments [data-statut="a_corriger"]')?.click();
+  });
+}
+window.allerVersFacturesACorriger = allerVersFacturesACorriger;
+
+// Met a jour les deux tuiles supplementaires du Cockpit du jour (voir
+// chargerCockpit) a partir des chargeurs existants (chargerFacturesDext
+// Envoyees / chargerFacturesFournisseursUnifiees), qui s'executent en
+// parallele du chargement du cockpit lui-meme (Promise.all au demarrage) -
+// jamais de nouvelle requete reseau dediee, juste la restitution de
+// chiffres deja calcules ailleurs mais jusqu'ici invisibles d'un coup
+// d'oeil (demande explicite de l'utilisateur).
+function mettreAJourCockpitChiffres() {
+  const tuileDext = document.getElementById("cockpit-dext-jour");
+  if (tuileDext) tuileDext.textContent = String(etatIndicateurs.facturesEnvoyeesDextAujourdhui);
+  const tuileCorriger = document.getElementById("cockpit-a-corriger");
+  if (tuileCorriger) {
+    tuileCorriger.textContent = String(etatIndicateurs.facturesACorriger);
+    tuileCorriger.closest(".tuile")?.classList.toggle("alerte", etatIndicateurs.facturesACorriger > 0);
+  }
 }
 
 function mettreAJourBadges() {
@@ -270,6 +311,7 @@ function mettreAJourBadges() {
   definirBadge("tresorerie", etatIndicateurs.aValiderImports + (etatIndicateurs.stripeMotif ? 1 : 0) + (etatIndicateurs.synecMotif ? 1 : 0));
   mettreAJourAlerteBandeau();
   mettreAJourActionsRequises();
+  mettreAJourCockpitChiffres();
 }
 
 const CLE_ONGLET_ACTIF = "copilote_onglet_actif";
@@ -414,7 +456,17 @@ async function chargerCockpit() {
     <div class="tuile tuile-impayes${data.impayes.nombre > 0 ? " alerte" : ""}"><div class="tuile-icone">${ICONES_TUILE.impayes}</div><div class="valeur">${data.impayes.nombre}</div><div class="label">Impayés (${fmtMontant(data.impayes.montantTotal)})</div></div>
     <div class="tuile tuile-imports"><div class="tuile-icone">${ICONES_TUILE.imports}</div><div class="valeur">${data.aValiderImports}</div><div class="label">Imports à vérifier</div></div>
     <div class="tuile tuile-anomalies${data.anomaliesOuvertes > 0 ? " alerte" : ""}"><div class="tuile-icone">${ICONES_TUILE.anomalies}</div><div class="valeur">${data.anomaliesOuvertes}</div><div class="label">Anomalies ouvertes</div></div>
+    <div class="tuile tuile-envoye"><div class="tuile-icone">${ICONES_TUILE.envoye}</div><div class="valeur" id="cockpit-dext-jour">${etatIndicateurs.facturesEnvoyeesDextAujourdhui}</div><div class="label">Envoyées à Dext aujourd'hui</div></div>
+    <div class="tuile tuile-corriger" onclick="allerVersFacturesACorriger()" role="button" tabindex="0"><div class="tuile-icone">${ICONES_TUILE.corriger}</div><div class="valeur" id="cockpit-a-corriger">${etatIndicateurs.facturesACorriger}</div><div class="label">Factures à corriger</div></div>
   `;
+  cockpit.querySelectorAll('.tuile[role="button"]').forEach((el) => {
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.click();
+      }
+    });
+  });
   etatIndicateurs.aValiderImports = data.aValiderImports;
   mettreAJourBadges();
 }
@@ -3716,6 +3768,9 @@ async function chargerFacturesFournisseursUnifiees() {
   document.getElementById("ff-compte-validee").textContent = `(${resultat.compteurs.validees})`;
   document.getElementById("ff-compte-a_corriger").textContent = `(${resultat.compteurs.aCorriger})`;
 
+  etatIndicateurs.facturesACorriger = resultat.compteurs.aCorriger;
+  mettreAJourBadges();
+
   const tbody = document.getElementById("ff-tbody");
   const cartes = document.getElementById("ff-cartes");
   const etatVide = document.getElementById("ff-etat-vide");
@@ -4103,6 +4158,18 @@ async function chargerFacturesDextEnvoyees() {
     champFiltre.addEventListener("input", afficherFacturesDextEnvoyeesFiltrees);
     champFiltre.dataset.initialise = "1";
   }
+
+  // Meme definition que le recapitulatif quotidien par e-mail
+  // (collecterDonneesRecap cote serveur) : "envoyee aujourd'hui" = recue
+  // aujourd'hui ET deja marquee envoyee - jamais un chiffre different de
+  // celui que l'utilisateur recoit deja par e-mail.
+  const debutJour = new Date();
+  debutJour.setHours(0, 0, 0, 0);
+  etatIndicateurs.facturesEnvoyeesDextAujourdhui = facturesDextEnvoyeesBrutes.filter((d) => {
+    const date = new Date(d.dateReceptionMail || d.createdAt);
+    return date >= debutJour;
+  }).length;
+  mettreAJourBadges();
 }
 
 // Factures en cours (statutDext=a_valider) - meme pattern table+fiches+panneau
