@@ -456,7 +456,7 @@ async function chargerCockpit() {
     <div class="tuile tuile-impayes${data.impayes.nombre > 0 ? " alerte" : ""}"><div class="tuile-icone">${ICONES_TUILE.impayes}</div><div class="valeur">${data.impayes.nombre}</div><div class="label">Impayés (${fmtMontant(data.impayes.montantTotal)})</div></div>
     <div class="tuile tuile-imports"><div class="tuile-icone">${ICONES_TUILE.imports}</div><div class="valeur">${data.aValiderImports}</div><div class="label">Imports à vérifier</div></div>
     <div class="tuile tuile-anomalies${data.anomaliesOuvertes > 0 ? " alerte" : ""}"><div class="tuile-icone">${ICONES_TUILE.anomalies}</div><div class="valeur">${data.anomaliesOuvertes}</div><div class="label">Anomalies ouvertes</div></div>
-    <div class="tuile tuile-envoye"><div class="tuile-icone">${ICONES_TUILE.envoye}</div><div class="valeur" id="cockpit-dext-jour">${etatIndicateurs.facturesEnvoyeesDextAujourdhui}</div><div class="label">Envoyées à Dext aujourd'hui</div></div>
+    <div class="tuile tuile-envoye" onclick="syncOuvrirDetailService('dext')" role="button" tabindex="0"><div class="tuile-icone">${ICONES_TUILE.envoye}</div><div class="valeur" id="cockpit-dext-jour">${etatIndicateurs.facturesEnvoyeesDextAujourdhui}</div><div class="label">Envoyées à Dext aujourd'hui</div></div>
     <div class="tuile tuile-corriger" onclick="allerVersFacturesACorriger()" role="button" tabindex="0"><div class="tuile-icone">${ICONES_TUILE.corriger}</div><div class="valeur" id="cockpit-a-corriger">${etatIndicateurs.facturesACorriger}</div><div class="label">Factures à corriger</div></div>
   `;
   cockpit.querySelectorAll('.tuile[role="button"]').forEach((el) => {
